@@ -426,6 +426,7 @@ const DemandPage: React.FC = () => {
         });
         showToast('Demand updated successfully', 'success');
         fetchDemands();
+        if (showAnalytics) fetchStats();
       } else {
         const errorData = await response.json();
         showToast(errorData.error || 'Failed to update demand', 'error');
@@ -465,6 +466,7 @@ const DemandPage: React.FC = () => {
         showToast('Demand deleted successfully', 'success');
         closePanel();
         fetchDemands();
+        if (showAnalytics) fetchStats();
       } else {
         const errorData = await response.json();
         showToast(errorData.error || 'Failed to delete demand', 'error');
@@ -609,7 +611,7 @@ const DemandPage: React.FC = () => {
   const clearSelection = () => setSelectedItems([]);
 
   // Cashiers get a fast, entry-focused page - no trend/analytics fetch for them
-  const showAnalytics = userRole === 'admin' || userRole === 'employee';
+  const showAnalytics = userRole === 'admin' || userRole === 'employee' || userRole === 'sales';
 
   useEffect(() => {
     if (showAnalytics) fetchStats();

@@ -122,7 +122,7 @@ function SidebarLayoutContent({ children }: { children: React.ReactNode }) {
                     </span>
                   </SidebarLink>
                    )}
-                  {(userRole === 'admin' || userRole === 'employee' || userRole === 'cashier') && (
+                  {(userRole === 'admin' || userRole === 'employee' || userRole === 'cashier' || userRole === 'sales') && (
                   <SidebarLink href="/demand" className="text-base py-3 border-b border-gray-200">
                     Demand
                   </SidebarLink>

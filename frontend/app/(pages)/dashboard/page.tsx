@@ -109,6 +109,8 @@ const DashboardPage: React.FC = () => {
   const [missingProofs, setMissingProofs] = useState(0);
   const [pendingProofItems, setPendingProofItems] = useState<{ invoice_no: string; customer_name: string | null; amount: number; payment_method: string }[]>([]);
   const isCashierLike = userRole === 'Cashier' || userRole === 'Order Booker' || userRole === 'Production' || userRole === 'Sales';
+  // Top Demand panel: Admin/Employee + Sales (Sales still gets no sales chart)
+  const showDemandPanel = !isCashierLike || userRole === 'Sales';
   const [showShopReportModal, setShowShopReportModal] = useState(false);
   const [upcomingTournaments, setUpcomingTournaments] = useState<UpcomingTournament[]>([]);
   const [tournamentsLoading, setTournamentsLoading] = useState(true);
@@ -182,6 +184,7 @@ const DashboardPage: React.FC = () => {
             // CASHIER / ORDER_BOOKER / PRODUCTION / SALES: Auto-fetch today's data only, no chart shown
             if (role === 'cashier' || role === 'order_booker' || role === 'production' || role === 'sales') {
               fetchDashboardData(todayStr, todayStr, false);
+              if (role === 'sales') fetchDemandStats(todayStr, todayStr);
             } else {
               // ADMIN/EMPLOYEE: Auto-fetch TODAY's data with chart on mount
               fetchDashboardData(todayStr, todayStr, true);
@@ -264,7 +267,7 @@ const DashboardPage: React.FC = () => {
   const handleFetchClick = () => {
     if (fromDate && toDate) {
       fetchDashboardData(fromDate, toDate, !isCashierLike);
-      if (!isCashierLike) fetchDemandStats(fromDate, toDate);
+      if (showDemandPanel) fetchDemandStats(fromDate, toDate);
     }
   };
 
@@ -801,8 +804,8 @@ const DashboardPage: React.FC = () => {
           </div>
         )}
 
-        {/* Top Demand - same date range as the KPI/sales chart above; Admin/Employee only */}
-        {!isCashierLike && (
+        {/* Top Demand - same date range as the KPI/sales chart above; Admin/Employee/Sales */}
+        {showDemandPanel && (
           <div className="mb-4 md:mb-6">
             <DemandTrendPanel
               stats={demandStats}

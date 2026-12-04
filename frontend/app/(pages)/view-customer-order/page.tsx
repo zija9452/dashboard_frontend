@@ -374,7 +374,7 @@ const ViewCustomerOrderPage: React.FC = () => {
                         >
                           Edit
                         </button>
-                        {userRole === 'admin' && (
+                        {(userRole === 'admin' || userRole === 'production') && (
                           <button
                             onClick={() => handleDelete(order.orderid)}
                             disabled={deletingId === order.orderid || viewingId === order.orderid}

@@ -23,13 +23,14 @@ interface Demand {
   category: string;
   customer_name: string;
   customer_phone: string;
-  image_url: string;
+  image_urls: string[];
   created_at: string;
 }
 
-// ---- Optional demand picture ----
+// ---- Optional demand pictures (max 5) ----
 const DEMAND_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
 const DEMAND_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const DEMAND_IMAGE_MAX_COUNT = 5;
 
 const demandImageError = (file: File): string | null => {
   if (!DEMAND_IMAGE_TYPES.includes(file.type)) return 'Only JPG, PNG or WebP pictures are allowed';
@@ -47,82 +48,129 @@ const uploadDemandImage = async (file: File): Promise<string> => {
   return data.url as string;
 };
 
-interface DemandImagePickerProps {
-  file: File | null;          // newly picked, not uploaded yet
-  savedUrl?: string;          // picture already on the demand (edit panel)
-  onPick: (file: File) => void;
+// Uploads the picked files one by one (keeps their order).
+const uploadDemandImages = async (files: File[]): Promise<string[]> => {
+  const urls: string[] = [];
+  for (const file of files) urls.push(await uploadDemandImage(file));
+  return urls;
+};
+
+interface DemandImageThumbProps {
+  url: string;
+  onView: (url: string) => void;
   onRemove: () => void;
+  disabled?: boolean;
+}
+
+/** One picture: small cross (top-right, inside the pic) removes it;
+ * hover shows a zoom icon, click opens the full-size viewer. */
+const DemandImageThumb: React.FC<DemandImageThumbProps> = ({ url, onView, onRemove, disabled }) => (
+  <div className="relative group h-24 w-24">
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img
+      src={url}
+      alt="Demand preview"
+      onClick={() => onView(url)}
+      className="h-24 w-24 object-cover rounded-lg border-2 border-gray-200 group-hover:border-regal-yellow transition-colors cursor-pointer"
+    />
+    {/* Zoom icon on hover (click goes through to the picture) */}
+    <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity">
+      <svg className="h-7 w-7 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7" />
+      </svg>
+    </div>
+    {/* Remove cross */}
+    <button
+      type="button"
+      onClick={onRemove}
+      disabled={disabled}
+      className="absolute top-1 right-1 h-5 w-5 flex items-center justify-center rounded-full bg-red-500 hover:bg-red-600 text-white shadow disabled:opacity-50 disabled:cursor-not-allowed"
+      title="Remove picture"
+    >
+      <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" />
+      </svg>
+    </button>
+  </div>
+);
+
+interface DemandImagesPickerProps {
+  files: File[];              // newly picked, not uploaded yet
+  savedUrls?: string[];       // pictures already on the demand (edit panel)
+  onAddFiles: (files: File[]) => void;
+  onRemoveFile: (index: number) => void;
+  onRemoveSaved?: (url: string) => void;
   onView: (url: string) => void;
   onError: (message: string) => void;
   disabled?: boolean;
 }
 
-/** One optional picture - same look as the Add Product image field:
- * preview + view + "Delete Image", or a file input when there is none. */
-const DemandImagePicker: React.FC<DemandImagePickerProps> = ({ file, savedUrl, onPick, onRemove, onView, onError, disabled }) => {
-  const localUrl = useMemo(() => (file ? URL.createObjectURL(file) : ''), [file]);
-  useEffect(() => () => { if (localUrl) URL.revokeObjectURL(localUrl); }, [localUrl]);
-  const shownUrl = localUrl || savedUrl || '';
+/** Up to DEMAND_IMAGE_MAX_COUNT optional pictures: each with view + "Delete Image",
+ * and a file input (several at once allowed) while there is room for more. */
+const DemandImagesPicker: React.FC<DemandImagesPickerProps> = ({
+  files, savedUrls = [], onAddFiles, onRemoveFile, onRemoveSaved, onView, onError, disabled,
+}) => {
+  const localUrls = useMemo(() => files.map((file) => URL.createObjectURL(file)), [files]);
+  useEffect(() => () => { localUrls.forEach((url) => URL.revokeObjectURL(url)); }, [localUrls]);
+  const total = savedUrls.length + files.length;
+  const room = DEMAND_IMAGE_MAX_COUNT - total;
 
   const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const picked = e.target.files?.[0];
+    const picked = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!picked) return;
-    const error = demandImageError(picked);
-    if (error) {
-      onError(error);
+    if (picked.length === 0) return;
+    for (const file of picked) {
+      const error = demandImageError(file);
+      if (error) {
+        onError(`${file.name}: ${error}`);
+        return;
+      }
+    }
+    if (picked.length > room) {
+      onError(`Maximum ${DEMAND_IMAGE_MAX_COUNT} pictures per demand`);
       return;
     }
-    onPick(picked);
+    onAddFiles(picked);
   };
 
   return (
-    <div className="flex items-start gap-2">
-      {/* Image Preview with View/Delete Buttons */}
-      {shownUrl && (
-        <div className="flex items-center gap-2">
-          <div className="relative group">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={shownUrl}
-              alt="Demand preview"
-              onClick={() => onView(shownUrl)}
-              className="h-32 w-32 object-cover rounded-lg border-2 border-gray-200 hover:border-regal-yellow transition-colors cursor-pointer"
+    <div>
+      {total > 0 && (
+        <div className="flex flex-wrap gap-3 mb-2">
+          {savedUrls.map((url) => (
+            <DemandImageThumb
+              key={url}
+              url={url}
+              onView={onView}
+              onRemove={() => onRemoveSaved?.(url)}
+              disabled={disabled}
             />
-            {/* View Button */}
-            <button
-              type="button"
-              onClick={() => onView(shownUrl)}
-              className="absolute top-1 right-1 bg-blue-500 hover:bg-blue-600 text-white rounded-full p-1.5 shadow-lg opacity-0 group-hover:opacity-100 transition-opacity"
-              title="View image"
-            >
-              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7" />
-              </svg>
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={onRemove}
-            disabled={disabled}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white text-sm font-medium rounded-md shadow-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            title="Delete image"
-          >
-            <span>Delete Image</span>
-          </button>
+          ))}
+          {localUrls.map((url, index) => (
+            <DemandImageThumb
+              key={url}
+              url={url}
+              onView={onView}
+              onRemove={() => onRemoveFile(index)}
+              disabled={disabled}
+            />
+          ))}
         </div>
       )}
 
-      {/* Choose File Input (shown when no image) */}
-      {!shownUrl && (
+      {/* Choose File Input (while there is room for more) */}
+      {room > 0 ? (
         <input
           type="file"
-          name="demand_image"
+          name="demand_images"
           accept="image/*"
+          multiple
           onChange={pick}
           disabled={disabled}
           className="w-full my-2"
         />
+      ) : (
+        <p className="text-xs text-gray-500">Maximum {DEMAND_IMAGE_MAX_COUNT} pictures</p>
       )}
     </div>
   );
@@ -220,7 +268,7 @@ const DemandPage: React.FC = () => {
 
   // Demand-item autocomplete (Add form) - lets staff pick a previously
   // recorded item instead of retyping it, so repeat demands count correctly
-  const [addImage, setAddImage] = useState<File | null>(null);
+  const [addImages, setAddImages] = useState<File[]>([]);
   // Full-size picture viewer (list thumbnail / picker click)
   const [viewImageUrl, setViewImageUrl] = useState<string | null>(null);
 
@@ -236,8 +284,8 @@ const DemandPage: React.FC = () => {
     category: '',
     customer_id: '',
   });
-  const [editImage, setEditImage] = useState<File | null>(null);      // new picture picked in the panel
-  const [editRemoveImage, setEditRemoveImage] = useState(false);      // saved picture to be removed
+  const [editImages, setEditImages] = useState<File[]>([]);           // new pictures picked in the panel
+  const [editKeptUrls, setEditKeptUrls] = useState<string[]>([]);     // saved pictures still kept
   const [savingEdit, setSavingEdit] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -404,7 +452,7 @@ const DemandPage: React.FC = () => {
 
   const resetAddForm = () => {
     setFormData({ demand_text: '', demand_item_id: '', category: '', customer_id: '' });
-    setAddImage(null);
+    setAddImages([]);
     setItemQuery('');
     setShowItemSuggestions(false);
     setShowAddForm(false);
@@ -440,10 +488,10 @@ const DemandPage: React.FC = () => {
 
     setSubmitting(true);
     try {
-      let imageUrl: string | null = null;
-      if (addImage) {
+      let imageUrls: string[] = [];
+      if (addImages.length > 0) {
         try {
-          imageUrl = await uploadDemandImage(addImage);
+          imageUrls = await uploadDemandImages(addImages);
         } catch (uploadError) {
           showToast(uploadError instanceof Error ? uploadError.message : 'Picture upload failed', 'error');
           return;
@@ -460,7 +508,7 @@ const DemandPage: React.FC = () => {
           category: formData.category,
           customer_name: pickedCustomer?.cus_name || null,
           customer_phone: pickedCustomer?.cus_phone || null,
-          image_url: imageUrl,
+          image_urls: imageUrls,
         }),
       });
 
@@ -495,8 +543,8 @@ const DemandPage: React.FC = () => {
       // on save unless a new customer is explicitly picked here.
       customer_id: '',
     });
-    setEditImage(null);
-    setEditRemoveImage(false);
+    setEditImages([]);
+    setEditKeptUrls(demand.image_urls || []);
     setIsPanelOpen(true);
   };
 
@@ -524,17 +572,15 @@ const DemandPage: React.FC = () => {
 
     setSavingEdit(true);
     try {
-      // Picture: new one -> upload then send its URL; removed -> ""; untouched -> not sent
-      const imagePayload: { image_url?: string } = {};
-      if (editImage) {
+      // Pictures: send the full final list (kept + newly uploaded) only when changed
+      const imagePayload: { image_urls?: string[] } = {};
+      if (picturesChanged) {
         try {
-          imagePayload.image_url = await uploadDemandImage(editImage);
+          imagePayload.image_urls = [...editKeptUrls, ...(await uploadDemandImages(editImages))];
         } catch (uploadError) {
           showToast(uploadError instanceof Error ? uploadError.message : 'Picture upload failed', 'error');
           return;
         }
-      } else if (editRemoveImage) {
-        imagePayload.image_url = '';
       }
 
       const response = await fetch(`/api/demand/update/${selectedDemand.id}`, {
@@ -560,10 +606,10 @@ const DemandPage: React.FC = () => {
           category: result.category,
           customer_name: result.customer_name,
           customer_phone: result.customer_phone,
-          image_url: result.image_url || '',
+          image_urls: result.image_urls || [],
         });
-        setEditImage(null);
-        setEditRemoveImage(false);
+        setEditImages([]);
+        setEditKeptUrls(result.image_urls || []);
         showToast('Demand updated successfully', 'success');
         fetchDemands();
         if (showAnalytics) fetchStats();
@@ -822,12 +868,15 @@ const DemandPage: React.FC = () => {
     }
   };
 
+  const picturesChanged = selectedDemand
+    ? editImages.length > 0 || editKeptUrls.length !== (selectedDemand.image_urls || []).length
+    : false;
+
   const isDirty = selectedDemand
     ? editDraft.demand_text !== selectedDemand.demand_text ||
       editDraft.category !== (selectedDemand.category || '') ||
       editDraft.customer_id !== '' ||
-      editImage !== null ||
-      editRemoveImage
+      picturesChanged
     : false;
 
   return (
@@ -962,12 +1011,12 @@ const DemandPage: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
               <div>
                 <label className="block text-sm font-medium mb-1">
-                  Picture <span className="text-gray-400 font-normal">(optional)</span>
+                  Pictures <span className="text-gray-400 font-normal">(optional, max {DEMAND_IMAGE_MAX_COUNT})</span>
                 </label>
-                <DemandImagePicker
-                  file={addImage}
-                  onPick={setAddImage}
-                  onRemove={() => setAddImage(null)}
+                <DemandImagesPicker
+                  files={addImages}
+                  onAddFiles={(files) => setAddImages((prev) => [...prev, ...files])}
+                  onRemoveFile={(index) => setAddImages((prev) => prev.filter((_, i) => i !== index))}
                   onView={setViewImageUrl}
                   onError={(message) => showToast(message, 'error')}
                   disabled={submitting}
@@ -1281,20 +1330,14 @@ const DemandPage: React.FC = () => {
 
               <div>
                 <label className="block text-sm text-gray-500 mb-1">
-                  Picture <span className="text-gray-400">(optional)</span>
+                  Pictures <span className="text-gray-400">(optional, max {DEMAND_IMAGE_MAX_COUNT})</span>
                 </label>
-                <DemandImagePicker
-                  file={editImage}
-                  savedUrl={editRemoveImage ? '' : selectedDemand.image_url}
-                  onPick={(file) => {
-                    setEditImage(file);
-                    setEditRemoveImage(false);
-                  }}
-                  onRemove={() => {
-                    setEditImage(null);
-                    // Only a saved picture needs removing on the server
-                    setEditRemoveImage(!!selectedDemand.image_url);
-                  }}
+                <DemandImagesPicker
+                  files={editImages}
+                  savedUrls={editKeptUrls}
+                  onAddFiles={(files) => setEditImages((prev) => [...prev, ...files])}
+                  onRemoveFile={(index) => setEditImages((prev) => prev.filter((_, i) => i !== index))}
+                  onRemoveSaved={(url) => setEditKeptUrls((prev) => prev.filter((u) => u !== url))}
                   onView={setViewImageUrl}
                   onError={(message) => showToast(message, 'error')}
                   disabled={savingEdit}

@@ -1,6 +1,6 @@
 'use client';
 // https://claude.ai/code/artifact/2f2032e5-82ef-4d61-ab52-d3e71672771f
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import PageHeader from '@/components/ui/PageHeader';
 import Pagination from '@/components/ui/Pagination';
@@ -14,6 +14,7 @@ import DemandTrendPanel, {
 } from '@/components/demand/DemandTrendPanel';
 import { useBranch } from '@/lib/branch';
 import SearchBox from '@/components/ui/SearchBox';
+import ImageZoomViewer from '@/components/ui/ImageZoomViewer';
 
 interface Demand {
   id: string;
@@ -22,8 +23,110 @@ interface Demand {
   category: string;
   customer_name: string;
   customer_phone: string;
+  image_url: string;
   created_at: string;
 }
+
+// ---- Optional demand picture ----
+const DEMAND_IMAGE_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+const DEMAND_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+
+const demandImageError = (file: File): string | null => {
+  if (!DEMAND_IMAGE_TYPES.includes(file.type)) return 'Only JPG, PNG or WebP pictures are allowed';
+  if (file.size > DEMAND_IMAGE_MAX_BYTES) return 'Picture must be less than 5MB';
+  return null;
+};
+
+// Uploads to Cloudinary through the backend; returns the URL saved on the demand.
+const uploadDemandImage = async (file: File): Promise<string> => {
+  const body = new FormData();
+  body.append('file', file);
+  const response = await fetch('/api/demand/upload-image', { method: 'POST', credentials: 'include', body });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.url) throw new Error(data.error || 'Picture upload failed');
+  return data.url as string;
+};
+
+interface DemandImagePickerProps {
+  file: File | null;          // newly picked, not uploaded yet
+  savedUrl?: string;          // picture already on the demand (edit panel)
+  onPick: (file: File) => void;
+  onRemove: () => void;
+  onView: (url: string) => void;
+  onError: (message: string) => void;
+  disabled?: boolean;
+}
+
+/** One optional picture - same look as the Add Product image field:
+ * preview + view + "Delete Image", or a file input when there is none. */
+const DemandImagePicker: React.FC<DemandImagePickerProps> = ({ file, savedUrl, onPick, onRemove, onView, onError, disabled }) => {
+  const localUrl = useMemo(() => (file ? URL.createObjectURL(file) : ''), [file]);
+  useEffect(() => () => { if (localUrl) URL.revokeObjectURL(localUrl); }, [localUrl]);
+  const shownUrl = localUrl || savedUrl || '';
+
+  const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files?.[0];
+    e.target.value = '';
+    if (!picked) return;
+    const error = demandImageError(picked);
+    if (error) {
+      onError(error);
+      return;
+    }
+    onPick(picked);
+  };
+
+  return (
+    <div className="flex items-start gap-2">
+      {/* Image Preview with View/Delete Buttons */}
+      {shownUrl && (
+        <div className="flex items-center gap-2">
+          <div className="relative group">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={shownUrl}
+              alt="Demand preview"
+              onClick={() => onView(shownUrl)}
+              className="h-32 w-32 object-cover rounded-lg border-2 border-gray-200 hover:border-regal-yellow transition-colors cursor-pointer"
+            />
+            {/* View Button */}
+            <button
+              type="button"
+              onClick={() => onView(shownUrl)}
+              className="absolute top-1 right-1 bg-blue-500 hover:bg-blue-600 text-white rounded-full p-1.5 shadow-lg opacity-0 group-hover:opacity-100 transition-opacity"
+              title="View image"
+            >
+              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7" />
+              </svg>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onRemove}
+            disabled={disabled}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white text-sm font-medium rounded-md shadow-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            title="Delete image"
+          >
+            <span>Delete Image</span>
+          </button>
+        </div>
+      )}
+
+      {/* Choose File Input (shown when no image) */}
+      {!shownUrl && (
+        <input
+          type="file"
+          name="demand_image"
+          accept="image/*"
+          onChange={pick}
+          disabled={disabled}
+          className="w-full my-2"
+        />
+      )}
+    </div>
+  );
+};
 
 interface CategoryOption {
   id: string;
@@ -117,6 +220,10 @@ const DemandPage: React.FC = () => {
 
   // Demand-item autocomplete (Add form) - lets staff pick a previously
   // recorded item instead of retyping it, so repeat demands count correctly
+  const [addImage, setAddImage] = useState<File | null>(null);
+  // Full-size picture viewer (list thumbnail / picker click)
+  const [viewImageUrl, setViewImageUrl] = useState<string | null>(null);
+
   const [itemQuery, setItemQuery] = useState('');
   const [itemSuggestions, setItemSuggestions] = useState<DemandItemOption[]>([]);
   const [showItemSuggestions, setShowItemSuggestions] = useState(false);
@@ -129,6 +236,8 @@ const DemandPage: React.FC = () => {
     category: '',
     customer_id: '',
   });
+  const [editImage, setEditImage] = useState<File | null>(null);      // new picture picked in the panel
+  const [editRemoveImage, setEditRemoveImage] = useState(false);      // saved picture to be removed
   const [savingEdit, setSavingEdit] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -295,6 +404,7 @@ const DemandPage: React.FC = () => {
 
   const resetAddForm = () => {
     setFormData({ demand_text: '', demand_item_id: '', category: '', customer_id: '' });
+    setAddImage(null);
     setItemQuery('');
     setShowItemSuggestions(false);
     setShowAddForm(false);
@@ -330,6 +440,16 @@ const DemandPage: React.FC = () => {
 
     setSubmitting(true);
     try {
+      let imageUrl: string | null = null;
+      if (addImage) {
+        try {
+          imageUrl = await uploadDemandImage(addImage);
+        } catch (uploadError) {
+          showToast(uploadError instanceof Error ? uploadError.message : 'Picture upload failed', 'error');
+          return;
+        }
+      }
+
       const response = await fetch('/api/demand/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -340,6 +460,7 @@ const DemandPage: React.FC = () => {
           category: formData.category,
           customer_name: pickedCustomer?.cus_name || null,
           customer_phone: pickedCustomer?.cus_phone || null,
+          image_url: imageUrl,
         }),
       });
 
@@ -374,6 +495,8 @@ const DemandPage: React.FC = () => {
       // on save unless a new customer is explicitly picked here.
       customer_id: '',
     });
+    setEditImage(null);
+    setEditRemoveImage(false);
     setIsPanelOpen(true);
   };
 
@@ -401,6 +524,19 @@ const DemandPage: React.FC = () => {
 
     setSavingEdit(true);
     try {
+      // Picture: new one -> upload then send its URL; removed -> ""; untouched -> not sent
+      const imagePayload: { image_url?: string } = {};
+      if (editImage) {
+        try {
+          imagePayload.image_url = await uploadDemandImage(editImage);
+        } catch (uploadError) {
+          showToast(uploadError instanceof Error ? uploadError.message : 'Picture upload failed', 'error');
+          return;
+        }
+      } else if (editRemoveImage) {
+        imagePayload.image_url = '';
+      }
+
       const response = await fetch(`/api/demand/update/${selectedDemand.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -412,6 +548,7 @@ const DemandPage: React.FC = () => {
           // otherwise keep whatever was already saved on this demand.
           customer_name: pickedCustomer ? pickedCustomer.cus_name : selectedDemand.customer_name || null,
           customer_phone: pickedCustomer ? pickedCustomer.cus_phone : selectedDemand.customer_phone || null,
+          ...imagePayload,
         }),
       });
 
@@ -423,7 +560,10 @@ const DemandPage: React.FC = () => {
           category: result.category,
           customer_name: result.customer_name,
           customer_phone: result.customer_phone,
+          image_url: result.image_url || '',
         });
+        setEditImage(null);
+        setEditRemoveImage(false);
         showToast('Demand updated successfully', 'success');
         fetchDemands();
         if (showAnalytics) fetchStats();
@@ -685,7 +825,9 @@ const DemandPage: React.FC = () => {
   const isDirty = selectedDemand
     ? editDraft.demand_text !== selectedDemand.demand_text ||
       editDraft.category !== (selectedDemand.category || '') ||
-      editDraft.customer_id !== ''
+      editDraft.customer_id !== '' ||
+      editImage !== null ||
+      editRemoveImage
     : false;
 
   return (
@@ -716,7 +858,7 @@ const DemandPage: React.FC = () => {
         <div className="border-0 p-0 mb-6 transition-all duration-300">
           <h3 className="text-lg font-semibold mb-4">Add New Demand</h3>
           <form onSubmit={handleAddSubmit}>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="relative">
                 <label className="block text-sm font-medium mb-1">Demand *</label>
                 <div className="flex gap-2">
@@ -784,9 +926,7 @@ const DemandPage: React.FC = () => {
                   </button>
                 </div>
               </div>
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
               <div>
                 <label className="block text-sm font-medium mb-1">
                   Customer <span className="text-gray-400 font-normal">(optional)</span>
@@ -816,6 +956,22 @@ const DemandPage: React.FC = () => {
                     +
                   </button>
                 </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
+              <div>
+                <label className="block text-sm font-medium mb-1">
+                  Picture <span className="text-gray-400 font-normal">(optional)</span>
+                </label>
+                <DemandImagePicker
+                  file={addImage}
+                  onPick={setAddImage}
+                  onRemove={() => setAddImage(null)}
+                  onView={setViewImageUrl}
+                  onError={(message) => showToast(message, 'error')}
+                  disabled={submitting}
+                />
               </div>
             </div>
 
@@ -1123,6 +1279,28 @@ const DemandPage: React.FC = () => {
                 </div>
               </div>
 
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">
+                  Picture <span className="text-gray-400">(optional)</span>
+                </label>
+                <DemandImagePicker
+                  file={editImage}
+                  savedUrl={editRemoveImage ? '' : selectedDemand.image_url}
+                  onPick={(file) => {
+                    setEditImage(file);
+                    setEditRemoveImage(false);
+                  }}
+                  onRemove={() => {
+                    setEditImage(null);
+                    // Only a saved picture needs removing on the server
+                    setEditRemoveImage(!!selectedDemand.image_url);
+                  }}
+                  onView={setViewImageUrl}
+                  onError={(message) => showToast(message, 'error')}
+                  disabled={savingEdit}
+                />
+              </div>
+
               <div className="flex justify-between border-b border-gray-100 pb-3 pt-2">
                 <span className="text-sm text-gray-500">Recorded Date</span>
                 <span className="text-sm font-medium text-gray-900">{formatDate(selectedDemand.created_at)}</span>
@@ -1156,6 +1334,15 @@ const DemandPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Full-size demand picture - same viewer as Products */}
+      {viewImageUrl && (
+        <ImageZoomViewer
+          src={viewImageUrl}
+          alt="Demand picture"
+          onClose={() => setViewImageUrl(null)}
+        />
       )}
 
       {/* Add Customer Modal - same logic as Customer Invoice's Add Customer flow */}

@@ -9,6 +9,7 @@ import PageHeader from '@/components/ui/PageHeader';
 import Pagination from '@/components/ui/Pagination';
 import ShopOrdersUnseenBadge from '@/components/ShopOrdersUnseenBadge';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 
 interface CustomerOrder {
   orderid: string;
@@ -75,7 +76,9 @@ const ViewCustomerOrderPage: React.FC = () => {
     CANCEL: 'bg-red-50 hover:bg-red-100',
   };
 
+  const { start, loadedOnce } = useLatestRequest();
   const fetchOrders = async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -92,6 +95,7 @@ const ViewCustomerOrderPage: React.FC = () => {
 
       if (response.ok) {
         const result = await response.json();
+        if (!req.isLatest()) return; // a newer search started: its answer wins
         // Handle paginated response format: { data: [...], page, limit, total, totalPages, has_more }
         const data = result.data || [];
         const total = result.total || 0;
@@ -110,10 +114,12 @@ const ViewCustomerOrderPage: React.FC = () => {
         showToast(errorData.error || 'Failed to fetch orders', 'error');
       }
     } catch (error) {
+      if (!req.isLatest()) return;
       console.error('Error fetching orders:', error);
       showToast('Error fetching orders: ' + (error instanceof Error ? error.message : String(error)), 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -293,7 +299,7 @@ const ViewCustomerOrderPage: React.FC = () => {
       </div>
 
       {/* Orders Table */}
-      {loading ? (
+      {loading && !loadedOnce ? (
         <div className="text-center py-4">
           <div className="animate-pulse">
             <div className="h-12 bg-gray-200 rounded mb-4"></div>

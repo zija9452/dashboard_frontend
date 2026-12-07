@@ -9,6 +9,7 @@ import { productsApi, Product } from '@/lib/api/products';
 import PageHeader from '@/components/ui/PageHeader';
 import ImageZoomViewer from '@/components/ui/ImageZoomViewer';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 import { useBatchLines, OpenBatch, batchNo, batchOption, batchPrices, batchPriceBreakdown, billOf, fetchOpenBatches, rangeText } from '@/lib/batchLines';
 import VendorBillModal from '@/components/VendorBillModal';
 
@@ -200,7 +201,9 @@ const ShopWarehouseProductsPage: React.FC = () => {
   }, []);
 
   // Fetch products (only where is_warehouse_product = true)
+  const { start, loadedOnce } = useLatestRequest();
   const fetchProducts = async () => {
+    const req = start();
     try {
       setLoading(true);
 
@@ -219,6 +222,7 @@ const ShopWarehouseProductsPage: React.FC = () => {
 
       if (response.ok) {
         const data = await response.json();
+        if (!req.isLatest()) return; // a newer search started: its answer wins
         // Filter only warehouse products
         const warehouseProducts = data.data || [];
         setProducts(warehouseProducts);
@@ -238,10 +242,12 @@ const ShopWarehouseProductsPage: React.FC = () => {
         }
       }
     } catch (error: any) {
+      if (!req.isLatest()) return;
       console.error('Error fetching warehouse products:', error);
       showToast('Failed to fetch warehouse products', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -1051,7 +1057,7 @@ const ShopWarehouseProductsPage: React.FC = () => {
 
       {/* Products Table */}
       <div className="border-0 p-0">
-        {loading ? (
+        {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

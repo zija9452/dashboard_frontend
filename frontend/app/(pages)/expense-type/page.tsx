@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import Pagination from '@/components/ui/Pagination';
 import PageHeader from '@/components/ui/PageHeader';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 
 interface ExpenseType {
   id: string;
@@ -40,7 +41,9 @@ const ExpenseTypePage: React.FC = () => {
   });
 
   // Fetch expense types
+  const { start, loadedOnce } = useLatestRequest();
   const fetchExpenseTypes = async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -57,6 +60,8 @@ const ExpenseTypePage: React.FC = () => {
       }
 
       const data = await response.json();
+
+      if (!req.isLatest()) return; // a newer search started: its answer wins
       const expenseTypesList = data.data || [];
       const total = data.total || expenseTypesList.length;
       const totalPages = data.totalPages || Math.ceil(total / pageSize);
@@ -65,10 +70,12 @@ const ExpenseTypePage: React.FC = () => {
       setTotalItems(total);
       setTotalPagesFromApi(totalPages);
     } catch (error) {
+      if (!req.isLatest()) return;
       console.error('Error fetching expense types:', error);
       showToast('Failed to fetch expense types', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -306,7 +313,7 @@ const ExpenseTypePage: React.FC = () => {
 
       {/* Expense Types Table */}
       <div className="border-0 p-0">
-        {loading ? (
+        {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

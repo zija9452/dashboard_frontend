@@ -8,6 +8,7 @@ import Pagination from '@/components/ui/Pagination';
 import PageHeader from '@/components/ui/PageHeader';
 import { useBranch } from '@/lib/branch';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 
 interface Expense {
   id: string;
@@ -76,7 +77,9 @@ const ExpensesPage: React.FC = () => {
   const branchOptions = currentBranch ? [currentBranch.name] : [];
 
   // Fetch expenses
+  const { start, loadedOnce } = useLatestRequest();
   const fetchExpenses = async () => {
+    const req = start();
     try {
       setLoading(true);
 
@@ -93,6 +96,7 @@ const ExpensesPage: React.FC = () => {
 
       if (response.ok) {
         const data = await response.json();
+        if (!req.isLatest()) return; // a newer search started: its answer wins
         const expensesList = data.data || [];
         const total = data.total || expensesList.length;
         const totalPages = data.totalPages || Math.ceil(total / pageSize);
@@ -107,10 +111,12 @@ const ExpensesPage: React.FC = () => {
         showToast('Failed to fetch expenses', 'error');
       }
     } catch (error) {
+      if (!req.isLatest()) return;
       console.error('Error fetching expenses:', error);
       showToast('Failed to fetch expenses', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -582,7 +588,7 @@ const ExpensesPage: React.FC = () => {
 
       {/* Expenses Table */}
       <div className="border-0 p-0">
-        {loading ? (
+        {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

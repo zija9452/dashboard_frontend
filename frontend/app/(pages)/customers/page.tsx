@@ -9,6 +9,7 @@ import ReportModal from '@/components/ui/ReportModal';
 import PageHeader from '@/components/ui/PageHeader';
 import { useBranch } from '@/lib/branch';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 
 interface Customer {
   cus_id: string;
@@ -71,7 +72,9 @@ const CustomersPage: React.FC = () => {
   const branchOptions = currentBranch ? [currentBranch.name] : [];
 
   // Fetch customers
+  const { start, loadedOnce } = useLatestRequest();
   const fetchCustomers = async () => {
+    const req = start();
     try {
       setLoading(true);
 
@@ -90,6 +93,7 @@ const CustomersPage: React.FC = () => {
 
       if (response.ok) {
         const data = await response.json();
+        if (!req.isLatest()) return; // a newer search started: its answer wins
         // Backend returns: { data: [...], page, limit, total, totalPages }
 
         const customersList = Array.isArray(data.data) ? data.data : [];
@@ -101,9 +105,11 @@ const CustomersPage: React.FC = () => {
         setTotalPagesFromApi(totalPages);
       }
     } catch (error: any) {
+      if (!req.isLatest()) return;
       showToast(error.message || 'Failed to fetch customers', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -560,7 +566,7 @@ const CustomersPage: React.FC = () => {
 
       {/* Customers Table */}
       <div className="border-0 p-0">
-         {loading ? (
+         {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

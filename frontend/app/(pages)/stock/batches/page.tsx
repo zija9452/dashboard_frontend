@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import PageHeader from '@/components/ui/PageHeader';
 import Pagination from '@/components/ui/Pagination';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 import Modal from '@/components/ui/Modal';
 import { ShopBatch, fetchShopBatches, shopBatchCall, shopBatchOption } from '@/lib/shopBatches';
 
@@ -233,7 +234,9 @@ const ShopBatchesPage: React.FC = () => {
       .then((data) => setNextNo(data?.label || ''))
       .catch(() => setNextNo(''));
 
+  const { start, loadedOnce } = useLatestRequest();
   const fetchBatches = async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams({ page: String(currentPage), limit: String(PAGE_SIZE) });
@@ -242,14 +245,17 @@ const ShopBatchesPage: React.FC = () => {
       if (searchTerm) params.append('search', searchTerm);
       const response = await fetch(`/api/shop-batches?${params.toString()}`, { credentials: 'include' });
       const data = await response.json().catch(() => ({}));
+      if (!req.isLatest()) return; // a newer search started: its answer wins
       if (!response.ok) throw new Error(data.error || 'Failed to load batches');
       setBatches(data.data || []);
       setTotalItems(data.total || 0);
       setTotalPages(data.totalPages || 0);
     } catch (error: any) {
+      if (!req.isLatest()) return;
       showToast(error.message || 'Failed to load batches', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -609,7 +615,7 @@ const ShopBatchesPage: React.FC = () => {
         </div>
       )}
 
-      {loading ? (
+      {loading && !loadedOnce ? (
         <div className="animate-pulse">
           <div className="h-12 bg-gray-200 rounded mb-4"></div>
           <div className="h-64 bg-gray-200 rounded"></div>

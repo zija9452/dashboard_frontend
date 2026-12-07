@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import Pagination from '@/components/ui/Pagination';
 import PageHeader from '@/components/ui/PageHeader';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 
 interface DemandCategory {
   id: string;
@@ -41,7 +42,9 @@ const DemandCategoryPage: React.FC = () => {
   });
 
   // Fetch demand categories
+  const { start, loadedOnce } = useLatestRequest();
   const fetchCategories = async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -61,6 +64,8 @@ const DemandCategoryPage: React.FC = () => {
       }
 
       const data = await response.json();
+
+      if (!req.isLatest()) return; // a newer search started: its answer wins
       const categoriesList = data.data || [];
       const total = data.total || categoriesList.length;
       const totalPages = data.totalPages || Math.ceil(total / pageSize);
@@ -69,10 +74,12 @@ const DemandCategoryPage: React.FC = () => {
       setTotalItems(total);
       setTotalPagesFromApi(totalPages);
     } catch (error) {
+      if (!req.isLatest()) return;
       console.error('Error fetching demand categories:', error);
       showToast('Failed to fetch demand categories', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -310,7 +317,7 @@ const DemandCategoryPage: React.FC = () => {
 
       {/* Categories Table */}
       <div className="border-0 p-0">
-        {loading ? (
+        {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

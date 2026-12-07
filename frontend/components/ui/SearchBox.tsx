@@ -1,6 +1,12 @@
 'use client';
 
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+
+// Up to INSTANT_CHARS letters search at once on every key. Longer text waits
+// SEARCH_DELAY_MS after the last key press, so typing "royal tape" fast doesn't
+// send one request per letter. Enter / Clear always search at once.
+export const SEARCH_DELAY_MS = 250;
+export const INSTANT_CHARS = 3;
 
 interface SearchBoxProps {
   value: string;
@@ -31,6 +37,46 @@ const SearchBox: React.FC<SearchBoxProps> = ({
   clearLabel = 'Clear'
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  // What the user is typing; the page gets it (onChange) at once for short text, else after the pause
+  const [text, setText] = useState(value);
+  const [sentText, setSentText] = useState(value); // last text given to the page
+
+  // The page changed the search itself (e.g. cleared it): show that.
+  // Adjusted while rendering (React's recommended way, no effect needed).
+  const [pageValue, setPageValue] = useState(value);
+  if (value !== pageValue) {
+    setPageValue(value);
+    if (value !== sentText) {
+      setSentText(value);
+      setText(value);
+    }
+  }
+
+  const callbacks = useRef({ onChange, resetPage });
+  useEffect(() => {
+    callbacks.current = { onChange, resetPage }; // latest page callbacks for the timer
+  });
+
+  const send = (next: string) => {
+    if (next.trim() !== sentText.trim()) {
+      setSentText(next);
+      callbacks.current.onChange(next);
+    }
+    callbacks.current.resetPage();
+  };
+
+  // Longer text: search once typing pauses
+  useEffect(() => {
+    if (text.trim() === sentText.trim()) return;
+    const timer = setTimeout(() => send(text), SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, sentText]);
+
+  const handleTyping = (next: string) => {
+    setText(next);
+    if (next.trim().length <= INSTANT_CHARS) send(next); // short text (or emptied box): search at once
+  };
 
   const box = (
     <div className={boxClassName}>
@@ -39,15 +85,12 @@ const SearchBox: React.FC<SearchBoxProps> = ({
         id={id}
         type="text"
         placeholder={placeholder}
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-          resetPage();
-        }}
+        value={text}
+        onChange={(e) => handleTyping(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
-            resetPage();
+            send(text);
           }
         }}
         className={inputClassName}
@@ -72,8 +115,8 @@ const SearchBox: React.FC<SearchBoxProps> = ({
       <button
         className="regal-btn bg-regal-yellow text-regal-black whitespace-nowrap"
         onClick={() => {
-          onChange('');
-          resetPage();
+          setText('');
+          send('');
           inputRef.current?.focus();
         }}
       >

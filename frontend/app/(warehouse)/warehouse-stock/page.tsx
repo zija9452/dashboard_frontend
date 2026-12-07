@@ -9,6 +9,7 @@ import ReportModal from '@/components/ui/ReportModal';
 import DateRangeModal from '@/components/ui/DateRangeModal';
 import { warehouseStockApi, StockItem } from '@/lib/api/warehouse-stock';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 import { useBatchLines, rangeText } from '@/lib/batchLines';
 
 const WarehouseStockPage: React.FC = () => {
@@ -31,24 +32,30 @@ const WarehouseStockPage: React.FC = () => {
   const [showStockInReportModal, setShowStockInReportModal] = useState(false);
   const [stockInReportUrl, setStockInReportUrl] = useState<string>('');
 
+  const { start, loadedOnce } = useLatestRequest();
+
   // Fetch stock on page change or search term change
   useEffect(() => {
     fetchStock();
   }, [currentPage, searchTerm]);
 
   const fetchStock = async () => {
+    const req = start();
     try {
       setLoading(true);
       const response = await warehouseStockApi.getStock(currentPage, pageSize, searchTerm || undefined);
+      if (!req.isLatest()) return; // a newer search started: its answer wins
 
       setStockItems(response.data);
       setTotalItems(response.total);
       setTotalPagesFromApi(response.totalPages);
     } catch (error: any) {
+      if (!req.isLatest()) return;
       console.error('Error fetching warehouse stock:', error);
       showToast('Failed to fetch warehouse stock', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -106,7 +113,7 @@ const WarehouseStockPage: React.FC = () => {
 
       {/* Stock Table */}
       <div className="border-0 p-0">
-        {loading ? (
+        {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

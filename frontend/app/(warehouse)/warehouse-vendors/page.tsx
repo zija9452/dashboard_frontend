@@ -9,6 +9,7 @@ import ReportModal from '@/components/ui/ReportModal';
 import PageHeader from '@/components/ui/PageHeader';
 import { useBranch } from '@/lib/branch';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 
 interface Vendor {
   ven_id: string;
@@ -53,7 +54,9 @@ const WarehouseVendorsPage: React.FC = () => {
   const currentBranch = useBranch();
   const branchOptions = [...(currentBranch ? [currentBranch.name] : []), 'Warehouse Main'];
 
+  const { start, loadedOnce } = useLatestRequest();
   const fetchVendors = async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -70,6 +73,7 @@ const WarehouseVendorsPage: React.FC = () => {
 
       if (!response.ok) {
         const errorData = await response.json();
+        if (!req.isLatest()) return; // a newer search started: its answer wins
         throw new Error(errorData.detail || errorData.error || 'Failed to fetch warehouse vendors');
       }
 
@@ -82,10 +86,12 @@ const WarehouseVendorsPage: React.FC = () => {
       setTotalItems(total);
       setTotalPagesFromApi(totalPages);
     } catch (error: any) {
+      if (!req.isLatest()) return;
       console.error('Error fetching warehouse vendors:', error);
       showToast(error.message || 'Failed to fetch warehouse vendors', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -371,7 +377,7 @@ const WarehouseVendorsPage: React.FC = () => {
       )}
 
       <div className="border-0 p-0">
-        {loading ? (
+        {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

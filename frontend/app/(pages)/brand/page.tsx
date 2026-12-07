@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import Pagination from '@/components/ui/Pagination';
 import PageHeader from '@/components/ui/PageHeader';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 
 interface Brand {
   id: string;
@@ -41,7 +42,9 @@ const BrandPage: React.FC = () => {
   });
 
   // Fetch brands
+  const { start, loadedOnce } = useLatestRequest();
   const fetchBrands = async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -61,6 +64,7 @@ const BrandPage: React.FC = () => {
       }
 
       const data = await response.json();
+      if (!req.isLatest()) return; // a newer search started: its answer wins
       const brandsList = data.data || [];
       const total = data.total || brandsList.length;
       const totalPages = data.totalPages || Math.ceil(total / pageSize);
@@ -69,10 +73,12 @@ const BrandPage: React.FC = () => {
       setTotalItems(total);
       setTotalPagesFromApi(totalPages);
     } catch (error) {
+      if (!req.isLatest()) return;
       console.error('Error fetching brands:', error);
       showToast('Failed to fetch brands', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -313,7 +319,7 @@ const BrandPage: React.FC = () => {
 
       {/* Brands Table */}
       <div className="border-0 p-0">
-       {loading ? (
+       {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

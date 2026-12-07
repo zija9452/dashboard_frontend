@@ -9,6 +9,7 @@ import ReportModal from '@/components/ui/ReportModal';
 import PageHeader from '@/components/ui/PageHeader';
 import { useBranch, BRANCHES } from '@/lib/branch';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 
 interface Customer {
   cus_id: string;
@@ -61,7 +62,9 @@ const WarehouseCustomersPage: React.FC = () => {
   const currentBranch = useBranch();
   const branchOptions = [...(currentBranch ? [currentBranch.name] : []), 'Warehouse Main'];
 
+  const { start, loadedOnce } = useLatestRequest();
   const fetchCustomers = async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -78,14 +81,17 @@ const WarehouseCustomersPage: React.FC = () => {
 
       if (response.ok) {
         const data = await response.json();
+        if (!req.isLatest()) return; // a newer search started: its answer wins
         setCustomers(data.data || []);
         setTotalItems(data.total || 0);
         setTotalPagesFromApi(data.totalPages || 0);
       }
     } catch (error: any) {
+      if (!req.isLatest()) return;
       showToast(error.message || 'Failed to fetch warehouse customers', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -413,7 +419,7 @@ const WarehouseCustomersPage: React.FC = () => {
       )}
 
       <div className="border-0 p-0">
-        {loading ? (
+        {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

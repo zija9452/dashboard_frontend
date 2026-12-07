@@ -6,6 +6,7 @@ import { useToast } from '@/components/ui/Toast';
 import PageHeader from '@/components/ui/PageHeader';
 import Pagination from '@/components/ui/Pagination';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 
 interface ShopOrder {
   id: string;
@@ -79,7 +80,9 @@ const ShopOrderPage: React.FC = () => {
     CANCEL: 'bg-red-50 hover:bg-red-100',
   };
 
+  const { start, loadedOnce } = useLatestRequest();
   const fetchOrders = async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -96,6 +99,7 @@ const ShopOrderPage: React.FC = () => {
 
       if (response.ok) {
         const data = await response.json();
+        if (!req.isLatest()) return; // a newer search started: its answer wins
         setOrders(data.data || []);
         setTotalItems(data.total || 0);
         setTotalPagesFromApi(data.total_pages || 0);
@@ -107,10 +111,12 @@ const ShopOrderPage: React.FC = () => {
         showToast(errorData.error || 'Failed to fetch shop orders', 'error');
       }
     } catch (error) {
+      if (!req.isLatest()) return;
       console.error('Error fetching shop orders:', error);
       showToast('Error fetching shop orders', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -246,7 +252,7 @@ const ShopOrderPage: React.FC = () => {
         </div>
       </div>
 
-      {loading ? (
+      {loading && !loadedOnce ? (
         <div className="text-center py-4">
           <div className="animate-pulse">
             <div className="h-12 bg-gray-200 rounded mb-4"></div>

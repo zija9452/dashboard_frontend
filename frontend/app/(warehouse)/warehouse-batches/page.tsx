@@ -6,6 +6,7 @@ import { useToast } from '@/components/ui/Toast';
 import PageHeader from '@/components/ui/PageHeader';
 import Pagination from '@/components/ui/Pagination';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 import Modal from '@/components/ui/Modal';
 import VendorBillModal from '@/components/VendorBillModal';
 import { useBranch } from '@/lib/branch';
@@ -489,7 +490,12 @@ const WarehouseBatchesPage: React.FC = () => {
     }
   };
 
+  const { start, loadedOnce } = useLatestRequest();
+  // Tab whose rows are on screen: switching tabs still shows the grey block,
+  // a search inside the tab does not
+  const [shownTab, setShownTab] = useState(tab);
   const fetchBatches = async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams({ page: String(currentPage), limit: String(PAGE_SIZE) });
@@ -498,16 +504,21 @@ const WarehouseBatchesPage: React.FC = () => {
       if (searchTerm) params.append('search', searchTerm);
       const url = tab === 'bills' ? '/api/warehouse-batches/bills' : '/api/warehouse-batches';
       const response = await fetch(`${url}?${params.toString()}`, { credentials: 'include' });
+      if (!req.isLatest()) return; // a newer search started: its answer wins
       if (!response.ok) throw new Error(await errorOf(response, 'Failed to load batches'));
       const data = await response.json();
+      if (!req.isLatest()) return;
       if (tab === 'bills') setBills(data.data || []);
       else setBatches(data.data || []);
+      setShownTab(tab);
       setTotalItems(data.total || 0);
       setTotalPages(data.totalPages || 0);
     } catch (error: any) {
+      if (!req.isLatest()) return;
       showToast(error.message || 'Failed to load batches', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -881,7 +892,7 @@ const WarehouseBatchesPage: React.FC = () => {
         </div>
       )}
 
-      {loading ? (
+      {loading && (!loadedOnce || shownTab !== tab) ? (
         <div className="animate-pulse">
           <div className="h-12 bg-gray-200 rounded mb-4"></div>
           <div className="h-64 bg-gray-200 rounded"></div>

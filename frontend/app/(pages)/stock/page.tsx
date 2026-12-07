@@ -9,6 +9,7 @@ import DateRangeModal from '@/components/ui/DateRangeModal';
 import PageHeader from '@/components/ui/PageHeader';
 import { useBranch } from '@/lib/branch';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 import { useBatchLines, shopLinesUrl, ShopBatchLine, rangeText, plainAmount } from '@/lib/batchLines';
 
 interface StockItem {
@@ -58,7 +59,9 @@ const StockPage: React.FC = () => {
   const branchOptions = currentBranch ? [currentBranch.name] : [];
 
   // Fetch stock
+  const { start, loadedOnce } = useLatestRequest();
   const fetchStock = async () => {
+    const req = start();
     try {
       setLoading(true);
 
@@ -76,6 +79,7 @@ const StockPage: React.FC = () => {
 
       if (response.ok) {
         const data = await response.json();
+        if (!req.isLatest()) return; // a newer search started: its answer wins
         const stockList = data.data || [];
         const total = data.total || 0;
         const totalPages = data.total_pages || 0;
@@ -88,10 +92,12 @@ const StockPage: React.FC = () => {
         showToast(errorData.error || 'Failed to fetch stock', 'error');
       }
     } catch (error: any) {
+      if (!req.isLatest()) return;
       console.error('Error fetching stock:', error);
       showToast(error.message || 'Failed to fetch stock', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -276,7 +282,7 @@ const StockPage: React.FC = () => {
 
       {/* Stock Table */}
       <div className="border-0 p-0">
-        {loading ? (
+        {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

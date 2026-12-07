@@ -7,6 +7,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import PageHeader from '@/components/ui/PageHeader';
 import Pagination from '@/components/ui/Pagination';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 
 interface StockOrderProduct {
   id: string;
@@ -45,7 +46,10 @@ const StockOrderPage: React.FC = () => {
     all: 'All Products',
   };
 
+  const { start, loadedOnce } = useLatestRequest();
+
   const fetchProducts = useCallback(async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -61,8 +65,10 @@ const StockOrderPage: React.FC = () => {
         credentials: 'include',
       });
 
+      if (!req.isLatest()) return; // a newer search started: its answer wins
       if (response.ok) {
         const data = await response.json();
+        if (!req.isLatest()) return;
         setProducts(data.data || []);
         setTotalItems(data.total || 0);
         setTotalPagesFromApi(data.total_pages || 0);
@@ -71,10 +77,12 @@ const StockOrderPage: React.FC = () => {
         showToast(errorData.error || 'Failed to fetch products', 'error');
       }
     } catch (error) {
+      if (!req.isLatest()) return;
       console.error('Error fetching stock order products:', error);
       showToast('Error fetching products', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter, currentPage, pageSize, searchTerm]);
@@ -206,7 +214,7 @@ const StockOrderPage: React.FC = () => {
         </div>
       </div>
 
-      {loading ? (
+      {loading && !loadedOnce ? (
         <div className="text-center py-4">
           <div className="animate-pulse">
             <div className="h-12 bg-gray-200 rounded mb-4"></div>

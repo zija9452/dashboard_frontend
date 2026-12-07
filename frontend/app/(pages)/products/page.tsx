@@ -10,6 +10,7 @@ import PageHeader from '@/components/ui/PageHeader';
 import ImageZoomViewer from '@/components/ui/ImageZoomViewer';
 import { useBranch } from '@/lib/branch';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 import { useBatchLines, shopLinesUrl, ShopBatchLine, rangeText, plainAmount } from '@/lib/batchLines';
 
 interface Category {
@@ -103,18 +104,22 @@ const ProductsPage: React.FC = () => {
   const branchOptions = currentBranch ? [currentBranch.name] : [];
 
   // Fetch products
+  const { start, loadedOnce } = useLatestRequest();
   const fetchProducts = async () => {
+    const req = start();
     try {
       setLoading(true);
 
       const response = await productsApi.getProducts(currentPage, pageSize, searchTerm || undefined);
+      if (!req.isLatest()) return; // a newer search started: its answer wins
 
       setProducts(response.data);
       setTotalItems(response.total);
       setTotalPagesFromApi(response.totalPages);
     } catch (error: any) {
+      if (!req.isLatest()) return;
       console.error('Error fetching products:', error);
-      
+
       // Handle different error types
       if (error?.response?.data?.type === 'TIMEOUT' || error?.response?.status === 504) {
         showToast('Request timeout. Please try again.', 'error');
@@ -129,7 +134,8 @@ const ProductsPage: React.FC = () => {
         showToast(errorMsg, 'error');
       }
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -194,10 +200,15 @@ const ProductsPage: React.FC = () => {
       }
     };
 
+    // Role and dropdown lists once on open (not again on every search / page change)
     fetchUserRole();
-    fetchProducts();
     fetchCategories();
     fetchBrands();
+  }, []);
+
+  useEffect(() => {
+    fetchProducts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage, searchTerm]);
 
   // Handle form input changes
@@ -814,7 +825,7 @@ const ProductsPage: React.FC = () => {
 
       {/* Products Table */}
       <div className="border-0 p-0">
-        {loading ? (
+        {loading && !loadedOnce ? (
           <div className="text-center py-4">
             <div className="animate-pulse">
               <div className="h-12 bg-gray-200 rounded mb-4"></div>

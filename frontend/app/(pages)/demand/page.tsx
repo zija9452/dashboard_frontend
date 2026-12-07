@@ -14,6 +14,7 @@ import DemandTrendPanel, {
 } from '@/components/demand/DemandTrendPanel';
 import { useBranch } from '@/lib/branch';
 import SearchBox from '@/components/ui/SearchBox';
+import { useLatestRequest } from '@/lib/useLatestRequest';
 import ImageZoomViewer from '@/components/ui/ImageZoomViewer';
 
 interface Demand {
@@ -415,7 +416,9 @@ const DemandPage: React.FC = () => {
     }
   };
 
+  const { start, loadedOnce } = useLatestRequest();
   const fetchDemands = async () => {
+    const req = start();
     try {
       setLoading(true);
       const params = new URLSearchParams();
@@ -430,6 +433,7 @@ const DemandPage: React.FC = () => {
 
       if (response.ok) {
         const data = await response.json();
+        if (!req.isLatest()) return; // a newer search started: its answer wins
         setDemands(data.data || []);
         setTotalItems(data.total || 0);
         setTotalPagesFromApi(data.total_pages || 0);
@@ -438,10 +442,12 @@ const DemandPage: React.FC = () => {
         showToast(errorData.error || 'Failed to fetch demands', 'error');
       }
     } catch (error) {
+      if (!req.isLatest()) return;
       console.error('Error fetching demands:', error);
       showToast('Error fetching demands', 'error');
     } finally {
-      setLoading(false);
+      if (req.isLatest()) setLoading(false);
+      req.finish();
     }
   };
 
@@ -1145,7 +1151,7 @@ const DemandPage: React.FC = () => {
         </div>
       )}
 
-      {loading ? (
+      {loading && !loadedOnce ? (
         <div className="border-0 p-0">
           <div className="overflow-x-auto">
             <table className="w-full table-fixed">

@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { useToast } from '@/components/ui/Toast';
 import Swal from 'sweetalert2';
 import { useRouter } from 'next/navigation';
+import { searchProducts } from '@/lib/productSearch';
 
 // Print styles - only print modal content
 const printStyles = `
@@ -226,10 +227,8 @@ const WarehouseInvoicePage: React.FC = () => {
       setSearchResults([]);
       return;
     }
-    const filtered = defaultProducts.filter(p => 
-      p.product_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.barcode?.includes(searchTerm)
-    );
+    // Any word order; spelling fallback (same rules as the backend product search)
+    const filtered = searchProducts(defaultProducts, searchTerm, (p) => p.product_name, (p) => [p.barcode]);
     setSearchResults(filtered);
   }, [searchTerm, defaultProducts]);
 

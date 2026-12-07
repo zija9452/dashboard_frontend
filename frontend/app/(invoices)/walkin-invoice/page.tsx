@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import { useToast } from '@/components/ui/Toast';
 import ProofImagePicker from '@/components/ProofImagePicker';
-import { isOnlineMethod, uploadProofImages } from '@/lib/paymentMethods';
+import { isOnlineMethod, saveCashierComment, uploadProofImages } from '@/lib/paymentMethods';
 import { PLAIN_BOX } from '@/components/CartNumberInputs';
 import Swal from 'sweetalert2';
 import { useRouter } from 'next/navigation';
@@ -66,6 +66,13 @@ interface Salesman {
   sal_id: string;
   sal_name: string;
 }
+
+// Today's date on this computer (Pakistan time), YYYY-MM-DD. toISOString() gives the
+// UTC date, which is still yesterday between midnight and 5 am.
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 // "Walk-in", "Walk in", "Walkin", "Walking" - spaces / dashes ignored.
 const isWalkInName = (name: string) => (name || '').toLowerCase().replace(/[^a-z]/g, '').includes('walkin');
@@ -311,6 +318,12 @@ const WalkInInvoicePage: React.FC = () => {
   const latestSearchTermRef = useRef('');
   const zeroStockCheckTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Search / scan progress shown under the search boxes, so a slow answer (system
+  // waking up after a quiet gap) never looks like a frozen page. Calm wording only:
+  // no "server" / "error" for the cashier.
+  const [scanStatus, setScanStatus] = useState<'idle' | 'loading' | 'slow' | 'failed' | 'offline'>('idle');
+  const scanRequestRef = useRef(0); // only the latest search may change scanStatus
+
   // Item form state
   const [unitPrice, setUnitPrice] = useState<number | ''>('');
   const [quantity, setQuantity] = useState<number | ''>('');
@@ -327,9 +340,10 @@ const WalkInInvoicePage: React.FC = () => {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [amountPaid, setAmountPaid] = useState<string>('');
-  const [paymentDate, setPaymentDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [paymentDate, setPaymentDate] = useState<string>(localToday());
   const [submitting, setSubmitting] = useState(false);
   const [proofFiles, setProofFiles] = useState<File[]>([]); // screenshots of an online payment
+  const [proofComment, setProofComment] = useState(''); // cashier comment of the online payment (optional)
   const [manualDiscount, setManualDiscount] = useState<number>(0); // Manual discount at payment time
 
   // Idempotency: identifies one checkout attempt so a lost-response retry (or a
@@ -388,10 +402,22 @@ const WalkInInvoicePage: React.FC = () => {
 
   // Fetch products for search from stock API (only products with stock > 0)
   const fetchProducts = async (search: string) => {
+    const requestNo = ++scanRequestRef.current;
+    const isLatest = () => requestNo === scanRequestRef.current;
     if (!search.trim()) {
       setSearchResults([]);
+      setScanStatus('idle');
       return;
     }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setScanStatus('offline');
+      return;
+    }
+
+    setScanStatus('loading');
+    const slowTimer = setTimeout(() => {
+      if (isLatest()) setScanStatus('slow');
+    }, 5000);
 
     try {
       // Use stock API with search_string parameter (same as stock page)
@@ -403,10 +429,18 @@ const WalkInInvoicePage: React.FC = () => {
       const response = await fetch(`/api/stock/viewstock?${params.toString()}`, {
         method: 'GET',
         credentials: 'include',
+        signal: AbortSignal.timeout(25000), // no answer in 25 s: tell the cashier to scan again
       });
+
+      if (!response.ok) {
+        // 401 is handled by the login redirect; anything else: ask to scan again
+        if (isLatest() && response.status !== 401) setScanStatus('failed');
+        return;
+      }
 
       if (response.ok) {
         const data = await response.json();
+        if (isLatest()) setScanStatus('idle');
         // Filter only products with stock > 0
         const products = (data.data || data.products || []).filter((p: any) => (p.stock_level || p.stock || 0) > 0);
 
@@ -435,8 +469,39 @@ const WalkInInvoicePage: React.FC = () => {
       }
     } catch (error) {
       console.error('Error fetching products:', error);
+      if (isLatest()) {
+        setScanStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'failed');
+      }
+    } finally {
+      clearTimeout(slowTimer);
     }
   };
+
+  // Internet back: clear the "No internet connection" line
+  useEffect(() => {
+    const onOnline = () => setScanStatus((s) => (s === 'offline' ? 'idle' : s));
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
+
+  // Line under the search boxes: what the search / scan is doing right now
+  const scanStatusLine = scanStatus === 'idle' ? null : (
+    <p
+      className={`mt-1 text-xs flex items-center gap-1.5 ${
+        scanStatus === 'loading' || scanStatus === 'slow' ? 'text-gray-600' : 'text-amber-700'
+      }`}
+    >
+      {(scanStatus === 'loading' || scanStatus === 'slow') && (
+        <span className="inline-block w-3 h-3 border-2 border-gray-300 border-t-regal-black rounded-full animate-spin" />
+      )}
+      {scanStatus === 'loading' && 'Searching...'}
+      {scanStatus === 'slow' && 'Please wait, loading...'}
+      {scanStatus === 'failed' && 'Taking longer than usual. Please check the internet connection and scan again.'}
+      {scanStatus === 'offline' && 'No internet connection. Please check the internet and scan again.'}
+    </p>
+  );
+
+
 
   // Called after the user stops typing/scanning when a stock search comes back empty.
   // Distinguishes "product exists but stock is 0" from "no such product/barcode exists".
@@ -537,6 +602,30 @@ const WalkInInvoicePage: React.FC = () => {
 
     return () => clearTimeout(timer);
   }, [searchTerm]);
+
+  // The page is often left open overnight: when the day changes, move the bill date
+  // to the new day (unless the cashier picked another date on purpose) and re-check
+  // today's opening / closing, so new bills never get yesterday's date.
+  const pageDayRef = useRef(localToday());
+  useEffect(() => {
+    const checkDayChange = () => {
+      const today = localToday();
+      const previous = pageDayRef.current;
+      if (today === previous) return;
+      pageDayRef.current = today;
+      setPaymentDate((current) => (current === previous ? today : current));
+      checkOpeningStatus();
+      checkClosingStatus();
+    };
+    const timer = setInterval(checkDayChange, 60 * 1000);
+    window.addEventListener('focus', checkDayChange);
+    document.addEventListener('visibilitychange', checkDayChange);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', checkDayChange);
+      document.removeEventListener('visibilitychange', checkDayChange);
+    };
+  }, []);
 
   // Fetch default products on mount
   useEffect(() => {
@@ -662,7 +751,7 @@ const WalkInInvoicePage: React.FC = () => {
   // Check if opening is done for today (from database)
   const checkOpeningStatus = async () => {
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const today = localToday();
       const response = await fetch(`/api/walkin-invoices/daily-cash/${today}`, {
         method: 'GET',
         credentials: 'include',
@@ -691,7 +780,7 @@ const WalkInInvoicePage: React.FC = () => {
   // Check if closing is done for today (from database)
   const checkClosingStatus = async () => {
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const today = localToday();
       const response = await fetch(`/api/walkin-invoices/daily-cash/${today}`, {
         method: 'GET',
         credentials: 'include',
@@ -1116,10 +1205,16 @@ const WalkInInvoicePage: React.FC = () => {
 
         // Online payment: upload its screenshots while the receipt loads. The bill is
         // already saved, so a failed upload only leaves the proof "missing".
+        // The cashier comment is saved with the slips (or alone if no slip yet) and locks.
         const screenshots = proofFiles;
+        const comment = isOnlineMethod(paymentMethod) ? proofComment.trim() : '';
         setProofFiles([]);
-        const proofUpload = data.proof_id && screenshots.length > 0
-          ? uploadProofImages(data.proof_id, screenshots).then(() => '', (error: unknown) =>
+        setProofComment('');
+        const proofUpload = data.proof_id && (screenshots.length > 0 || comment)
+          ? (screenshots.length > 0
+              ? uploadProofImages(data.proof_id, screenshots, undefined, comment || undefined)
+              : saveCashierComment(data.proof_id, comment)
+            ).then(() => '', (error: unknown) =>
               error instanceof Error ? error.message : 'Pay slip upload failed')
           : null;
         if (data.proof_id && screenshots.length === 0) {
@@ -1135,7 +1230,7 @@ const WalkInInvoicePage: React.FC = () => {
           (s) => s.sal_name?.toLowerCase() === 'suleman'
         );
         setSelectedSalesman(defaultSalesmanAfterSave ? defaultSalesmanAfterSave.sal_id : '');
-        setPaymentDate(new Date().toISOString().split('T')[0]);
+        setPaymentDate(localToday());
         setManualDiscount(0);
 
         // Refresh products to update stock
@@ -1146,7 +1241,7 @@ const WalkInInvoicePage: React.FC = () => {
         const shown = await fetchAndShowReceipt(data.invoice_id, 'SALE RECEIPT');
         const uploadError = proofUpload ? await proofUpload : '';
         if (uploadError) {
-          showToast(`Invoice ${data.invoice_no} saved, but the pay slip did not upload (${uploadError}). Attach it later from Payments Record.`, 'error');
+          showToast(`Invoice ${data.invoice_no} saved, but the pay slip / comment did not save (${uploadError}). Add it later from Payments Record.`, 'error');
         }
         if (shown) {
           try { localStorage.removeItem(WALKIN_LAST_CREATED_STORAGE); } catch { /* ignore */ }
@@ -1177,7 +1272,7 @@ const WalkInInvoicePage: React.FC = () => {
   // Fetch today sales report
   const fetchTodaySales = async () => {
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const today = localToday();
       const response = await fetch(`/api/walkin-invoices/today?date=${today}`, {
         method: 'GET',
         credentials: 'include',
@@ -1220,7 +1315,7 @@ const WalkInInvoicePage: React.FC = () => {
     setIsSubmitting(true);
 
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const today = localToday();
       const response = await fetch('/api/walkin-invoices/opening', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1260,7 +1355,7 @@ const WalkInInvoicePage: React.FC = () => {
   // Handle Closing
   const handleClosing = async () => {
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const today = localToday();
       const response = await fetch(`/api/walkin-invoices/today?date=${today}`, {
         method: 'GET',
         credentials: 'include',
@@ -1301,7 +1396,7 @@ const WalkInInvoicePage: React.FC = () => {
     setIsSubmitting(true);
 
     try {
-      const today = new Date().toISOString().split('T')[0];
+      const today = localToday();
       const response = await fetch('/api/walkin-invoices/closing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1509,6 +1604,7 @@ const WalkInInvoicePage: React.FC = () => {
                 placeholder="Search product..."
                 className="regal-input w-full h-9"
               />
+              {scanStatusLine}
             </div>
 
             {/* Which barcode (batch) is being sold - several lines can share a name */}
@@ -1637,6 +1733,7 @@ const WalkInInvoicePage: React.FC = () => {
                 placeholder="Search products..."
                 className="regal-input w-full h-10"
               />
+              {scanStatusLine}
             </div>
 
             {/* Fixed height: the side scroll bar stays at the card's bottom, not under a short list */}
@@ -1837,6 +1934,22 @@ const WalkInInvoicePage: React.FC = () => {
                   className="regal-input w-full bg-gray-100"
                   readOnly
                 />
+                {/* Cashier comment: next to the pay slip (right column), saved with it and locked */}
+                {isOnlineMethod(paymentMethod) && (
+                  <div className="mt-3">
+                    <label className="block text-sm font-medium mb-1">
+                      Comment <span className="text-gray-500 font-normal">(optional)</span>
+                    </label>
+                    <textarea
+                      value={proofComment}
+                      onChange={(e) => setProofComment(e.target.value)}
+                      className="regal-input w-full h-16 resize-none !px-2 !py-1.5 leading-snug"
+                      maxLength={500}
+                      placeholder="Write your comment"
+                      disabled={submitting}
+                    />
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2061,7 +2174,7 @@ const WalkInInvoicePage: React.FC = () => {
               <label className="block text-sm font-medium mb-1">Date</label>
               <input
                 type="date"
-                value={new Date().toISOString().split('T')[0]}
+                value={localToday()}
                 className="regal-input w-full bg-gray-100"
                 readOnly
               />
@@ -2128,7 +2241,7 @@ const WalkInInvoicePage: React.FC = () => {
               <label className="block text-sm font-medium mb-1">Date</label>
               <input
                 type="date"
-                value={new Date().toISOString().split('T')[0]}
+                value={localToday()}
                 className="regal-input w-full bg-gray-100"
                 readOnly
               />

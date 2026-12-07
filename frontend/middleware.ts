@@ -28,6 +28,26 @@ const protectedRoutes = [
   '/warehouse-vendor-payment-history'
 ];
 
+// The login lasts 10 hours after the LAST use, not after login (sliding). The backend
+// moves the session's end on every request; this keeps the browser cookies in step,
+// so a cashier using the walk-in page all day is never logged out mid-shift.
+const SESSION_COOKIE_MAX_AGE = 60 * 60 * 10; // 10 hours, same as the backend session
+
+function refreshSessionCookies(request: NextRequest, response: NextResponse) {
+  const options = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: SESSION_COOKIE_MAX_AGE,
+    path: '/',
+    sameSite: 'lax' as const,
+  };
+  for (const name of ['session_token', 'branch']) {
+    const cookie = request.cookies.get(name);
+    if (cookie?.value) response.cookies.set(name, cookie.value, options);
+  }
+  return response;
+}
+
 export function middleware(request: NextRequest) {
   // Security: Check for credentials in URL parameters and remove them
   const urlParams = request.nextUrl.searchParams;
@@ -63,7 +83,7 @@ export function middleware(request: NextRequest) {
     // For now, we'll just check if the cookie exists
   }
 
-  return NextResponse.next();
+  return refreshSessionCookies(request, NextResponse.next());
 }
 
 // Apply middleware to specific paths
@@ -77,7 +97,9 @@ export const config = {
      * - favicon.ico (favicon file)
      */
     {
-      source: '/((?!api|_next/static|_next/image|favicon\\.ico).*)',
+      // API calls included (they are what the walk-in page makes all day), except
+      // /api/auth: login / logout / switch-branch set or delete these cookies themselves
+      source: '/((?!api/auth|_next/static|_next/image|favicon\\.ico).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

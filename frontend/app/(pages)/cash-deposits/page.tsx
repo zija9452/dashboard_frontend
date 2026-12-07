@@ -3,12 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import Swal from 'sweetalert2';
-import Pagination from '@/components/ui/Pagination';
 import PageHeader from '@/components/ui/PageHeader';
 import ImageZoomViewer from '@/components/ui/ImageZoomViewer';
 import { CASH_DEPOSITS_CHANGED } from '@/components/CashDepositBadge';
 import {
-  MAX_PROOF_IMAGES, PAYMENT_PROOFS_CHANGED, PaymentProof, proofFilesError, uploadProofImages,
+  MAX_PROOF_IMAGES, PAYMENT_PROOFS_CHANGED, PaymentProof, proofFilesError, saveCashierComment, uploadProofImages,
 } from '@/lib/paymentMethods';
 import { ArrowDownTrayIcon, MagnifyingGlassPlusIcon, ShareIcon } from '@heroicons/react/24/outline';
 import { useBranch } from '@/lib/branch';
@@ -259,10 +258,18 @@ const CashDepositsPage: React.FC = () => {
     status: '',
     search: '',
   });
+  // Infinite scroll: pages already loaded per column; scrolling down loads the next one
   const [depositPage, setDepositPage] = useState(1);
   const [depositTotal, setDepositTotal] = useState({ items: 0, pages: 0 });
   const [proofPage, setProofPage] = useState(1);
   const [proofTotal, setProofTotal] = useState({ items: 0, pages: 0 });
+  const [depositsMore, setDepositsMore] = useState(false); // next page loading (spinner at the bottom)
+  const [proofsMore, setProofsMore] = useState(false);
+  // Latest request per column: an older answer (e.g. after a filter change) is ignored
+  const depositReq = useRef(0);
+  const proofReq = useRef(0);
+  const depositBox = useRef<HTMLDivElement>(null);
+  const proofBox = useRef<HTMLDivElement>(null);
 
   // New / Edit form
   const [showForm, setShowForm] = useState(false);
@@ -283,7 +290,8 @@ const CashDepositsPage: React.FC = () => {
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [showRejectBox, setShowRejectBox] = useState(false);
-  const [proofComment, setProofComment] = useState(''); // reviewer comment, sent with Approve / Reject
+  const [proofComment, setProofComment] = useState(''); // Admin / Sales comment, sent with Approve / Reject
+  const [cashierComment, setCashierComment] = useState(''); // cashier's own comment, saved separately
   const [reviewing, setReviewing] = useState(false);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   // Share: slip URL being prepared, and photos already made (a second tap shares at once)
@@ -292,6 +300,7 @@ const CashDepositsPage: React.FC = () => {
   const shareBusy = useRef(false);
 
   const canReview = role === 'admin' || role === 'sales';
+  const isCashier = role === 'cashier';
   // Everyone on the page (admin / cashier / sales) can add and fix deposits (2026-10-13)
   const canEdit = (d: Deposit) => d.status !== 'APPROVED';
 
@@ -357,25 +366,42 @@ const CashDepositsPage: React.FC = () => {
     }
   }, [buildFilterParams, showToast]);
 
-  const fetchDepositList = useCallback(async () => {
-    setDepositsLoading(true);
-    const result = await fetchRecords('DEPOSIT', depositPage);
+  // Page 1 replaces the column (grey block); later pages are added below (small spinner)
+  const loadDeposits = useCallback(async (page: number) => {
+    const id = ++depositReq.current;
+    if (page === 1) setDepositsLoading(true);
+    else setDepositsMore(true);
+    const result = await fetchRecords('DEPOSIT', page);
+    if (id !== depositReq.current) return;
     if (result) {
-      setDeposits(result.rows.filter(isDeposit));
+      const rows = result.rows.filter(isDeposit);
+      setDeposits((prev) => (page === 1 ? rows : [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))]));
       setDepositTotal({ items: result.items, pages: result.pages });
+      setDepositPage(page);
     }
     setDepositsLoading(false);
-  }, [fetchRecords, depositPage]);
+    setDepositsMore(false);
+  }, [fetchRecords]);
 
-  const fetchProofList = useCallback(async () => {
-    setProofsLoading(true);
-    const result = await fetchRecords(applied.type || 'PROOF', proofPage);
+  const loadProofs = useCallback(async (page: number) => {
+    const id = ++proofReq.current;
+    if (page === 1) setProofsLoading(true);
+    else setProofsMore(true);
+    const result = await fetchRecords(applied.type || 'PROOF', page);
+    if (id !== proofReq.current) return;
     if (result) {
-      setProofs(result.rows.filter((r): r is PaymentProof => !isDeposit(r)));
+      const rows = result.rows.filter((r): r is PaymentProof => !isDeposit(r));
+      setProofs((prev) => (page === 1 ? rows : [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))]));
       setProofTotal({ items: result.items, pages: result.pages });
+      setProofPage(page);
     }
     setProofsLoading(false);
-  }, [fetchRecords, applied.type, proofPage]);
+    setProofsMore(false);
+  }, [fetchRecords, applied.type]);
+
+  // Reload a column from the top (after a filter change, save, approve / reject)
+  const fetchDepositList = useCallback(() => loadDeposits(1), [loadDeposits]);
+  const fetchProofList = useCallback(() => loadProofs(1), [loadProofs]);
 
   useEffect(() => {
     if (userLoaded) fetchDepositList();
@@ -384,6 +410,26 @@ const CashDepositsPage: React.FC = () => {
   useEffect(() => {
     if (userLoaded) fetchProofList();
   }, [fetchProofList, userLoaded]);
+
+  const loadMoreDeposits = useCallback(() => {
+    if (!depositsLoading && !depositsMore && depositPage < depositTotal.pages) loadDeposits(depositPage + 1);
+  }, [depositsLoading, depositsMore, depositPage, depositTotal.pages, loadDeposits]);
+
+  const loadMoreProofs = useCallback(() => {
+    if (!proofsLoading && !proofsMore && proofPage < proofTotal.pages) loadProofs(proofPage + 1);
+  }, [proofsLoading, proofsMore, proofPage, proofTotal.pages, loadProofs]);
+
+  // Near the bottom of a column -> next page
+  const nearBottom = (el: HTMLDivElement) => el.scrollTop + el.clientHeight >= el.scrollHeight - 150;
+
+  // Big screen: if the rows do not fill the column there is nothing to scroll, so load on
+  useEffect(() => {
+    if (depositBox.current && nearBottom(depositBox.current)) loadMoreDeposits();
+  }, [deposits, loadMoreDeposits]);
+
+  useEffect(() => {
+    if (proofBox.current && nearBottom(proofBox.current)) loadMoreProofs();
+  }, [proofs, loadMoreProofs]);
 
   const formTotal = useMemo(
     () => slipRows.reduce((sum, r) => sum + (parseFloat(r.amount) || 0), 0),
@@ -549,7 +595,7 @@ const CashDepositsPage: React.FC = () => {
       // Show All (clear search) so the saved deposit is visible
       setStatusFilter('');
       setSearch('');
-      if (applied.status === '' && !applied.search && depositPage === 1) {
+      if (applied.status === '' && !applied.search) {
         fetchDepositList();
       } else {
         setApplied((prev) => ({ ...prev, status: '', search: '' }));
@@ -581,6 +627,7 @@ const CashDepositsPage: React.FC = () => {
     setRejectReason('');
     setShowRejectBox(false);
     setProofComment('');
+    setCashierComment(isDeposit(d) ? '' : d.cashier_comment || '');
   };
 
   const closePanel = () => {
@@ -657,18 +704,36 @@ const CashDepositsPage: React.FC = () => {
     });
   };
 
-  // "Upload Pay Slip": send the picked pay slips (missing / pending / rejected -> pending)
-  const uploadProof = async (proof: PaymentProof) => {
-    if (!newSlips.length || proofUploading) return;
+  // Cashier comment that Save stores: only the cashier, while it is open
+  // (pay slip not attached / rejected), and only when it was changed.
+  // Attaching the slip locks it.
+  const commentToSave = (proof: PaymentProof) => {
+    const comment = cashierComment.trim();
+    return isCashier && proof.cashier_comment_editable && comment && comment !== (proof.cashier_comment || '')
+      ? comment
+      : '';
+  };
+
+  // One Save: uploads the picked pay slips and saves the cashier comment together
+  // (missing / pending / rejected -> pending; the comment locks)
+  const saveProof = async (proof: PaymentProof) => {
+    const comment = commentToSave(proof);
+    if ((!newSlips.length && !comment) || proofUploading) return;
     try {
       setProofUploading(true);
-      const updated = await uploadProofImages(proof.id, newSlips.map((s) => s.file));
+      let updated: PaymentProof;
+      if (newSlips.length) {
+        updated = await uploadProofImages(proof.id, newSlips.map((s) => s.file), undefined, comment || undefined);
+      } else {
+        updated = await saveCashierComment(proof.id, comment);
+      }
       clearNewSlips();
       setSelected(updated);
+      setCashierComment(updated.cashier_comment || '');
       setProofs((rows) => rows.map((r) => (r.id === updated.id ? updated : r)));
-      showToast('Pay slip attached', 'success');
+      showToast('Saved', 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Pay slip upload failed', 'error');
+      showToast(err instanceof Error ? err.message : 'Save failed', 'error');
     } finally {
       setProofUploading(false);
     }
@@ -1043,7 +1108,12 @@ const CashDepositsPage: React.FC = () => {
               <div className="bg-gray-200 rounded" style={{ height: COLUMN_HEIGHT }}></div>
             </div>
           ) : (
-            <div className="overflow-auto border border-gray-200 rounded" style={{ height: COLUMN_HEIGHT }}>
+            <div
+              ref={depositBox}
+              onScroll={(e) => nearBottom(e.currentTarget) && loadMoreDeposits()}
+              className="overflow-auto border border-gray-200 rounded"
+              style={{ height: COLUMN_HEIGHT }}
+            >
               <table className="w-full min-w-[560px]">
                 <thead className="bg-gray-100 sticky top-0 z-10">
                   <tr className="text-black font-semibold text-xs uppercase">
@@ -1064,7 +1134,7 @@ const CashDepositsPage: React.FC = () => {
                       className="text-sm text-gray-900 transition-colors cursor-pointer hover:bg-gray-50"
                       title="Click to view details"
                     >
-                      <td className="px-3 py-4 whitespace-nowrap">{(depositPage - 1) * PAGE_SIZE + index + 1}</td>
+                      <td className="px-3 py-4 whitespace-nowrap">{index + 1}</td>
                       <td className="px-2 py-4 whitespace-nowrap">{d.deposit_no}</td>
                       <td className="px-2 py-4">
                         <span className={`px-2 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${STATUS_BADGE[d.status]}`}>
@@ -1081,19 +1151,9 @@ const CashDepositsPage: React.FC = () => {
               </table>
 
               {deposits.length === 0 && <div className="text-center py-12 text-gray-500">No cash deposits found.</div>}
-            </div>
-          )}
-
-          {depositTotal.pages > 1 && (
-            <div className="mt-6">
-              <Pagination
-                currentPage={depositPage}
-                totalPages={depositTotal.pages}
-                totalItems={depositTotal.items}
-                pageSize={PAGE_SIZE}
-                baseUrl="/cash-deposits"
-                onPageChange={setDepositPage}
-              />
+              {depositsMore && (
+                <div className="flex justify-center py-4 text-gray-500"><Spinner /></div>
+              )}
             </div>
           )}
         </div>
@@ -1109,7 +1169,12 @@ const CashDepositsPage: React.FC = () => {
               <div className="bg-gray-200 rounded" style={{ height: COLUMN_HEIGHT }}></div>
             </div>
           ) : (
-            <div className="overflow-auto border border-gray-200 rounded" style={{ height: COLUMN_HEIGHT }}>
+            <div
+              ref={proofBox}
+              onScroll={(e) => nearBottom(e.currentTarget) && loadMoreProofs()}
+              className="overflow-auto border border-gray-200 rounded"
+              style={{ height: COLUMN_HEIGHT }}
+            >
               <table className="w-full min-w-[600px]">
                 <thead className="bg-gray-100 sticky top-0 z-10">
                   <tr className="text-black font-semibold text-xs uppercase">
@@ -1131,7 +1196,7 @@ const CashDepositsPage: React.FC = () => {
                       className="text-sm text-gray-900 transition-colors cursor-pointer hover:bg-gray-50"
                       title="Click to view details"
                     >
-                      <td className="px-3 py-4 whitespace-nowrap">{(proofPage - 1) * PAGE_SIZE + index + 1}</td>
+                      <td className="px-3 py-4 whitespace-nowrap">{index + 1}</td>
                       <td className="px-2 py-4 whitespace-nowrap">{TYPE_LABEL[d.type] || d.type}</td>
                       <td className="px-2 py-4 whitespace-nowrap">{d.invoice_no}</td>
                       <td className="px-2 py-4">
@@ -1152,19 +1217,9 @@ const CashDepositsPage: React.FC = () => {
               </table>
 
               {proofs.length === 0 && <div className="text-center py-12 text-gray-500">No online payments found.</div>}
-            </div>
-          )}
-
-          {proofTotal.pages > 1 && (
-            <div className="mt-6">
-              <Pagination
-                currentPage={proofPage}
-                totalPages={proofTotal.pages}
-                totalItems={proofTotal.items}
-                pageSize={PAGE_SIZE}
-                baseUrl="/cash-deposits"
-                onPageChange={setProofPage}
-              />
+              {proofsMore && (
+                <div className="flex justify-center py-4 text-gray-500"><Spinner /></div>
+              )}
             </div>
           )}
         </div>
@@ -1301,7 +1356,7 @@ const CashDepositsPage: React.FC = () => {
                     className="regal-input w-full"
                     rows={2}
                     maxLength={500}
-                    placeholder="e.g. Slip 2 amount does not match the image"
+                    placeholder="Write the reason"
                     autoFocus
                   />
                 </div>
@@ -1402,6 +1457,21 @@ const CashDepositsPage: React.FC = () => {
                   </span>
                 </div>
               )}
+              {/* Cashier comment, read-only (the open box is below the pay slips) */}
+              {selected.cashier_comment && !(isCashier && selected.cashier_comment_editable) && (
+                <div className="flex justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-500">
+                    Cashier Comment
+                    {selected.cashier_comment_by_name && (
+                      <span className="block text-xs text-gray-400">
+                        {selected.cashier_comment_by_name}
+                        {selected.cashier_comment_at && `, ${formatDateTime(selected.cashier_comment_at)}`}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-sm font-medium text-gray-900 text-right ml-4 whitespace-pre-wrap">{selected.cashier_comment}</span>
+                </div>
+              )}
               {(selected.status === 'APPROVED' || selected.status === 'REJECTED') && selected.reviewed_by_name && (
                 <div className="flex justify-between border-b border-gray-100 pb-3">
                   <span className="text-sm text-gray-500">{selected.status === 'APPROVED' ? 'Approved By' : 'Rejected By'}</span>
@@ -1424,9 +1494,9 @@ const CashDepositsPage: React.FC = () => {
                   Follow up with the customer for this payment.
                 </p>
               )}
-              {(selected.status === 'APPROVED' || selected.status === 'REJECTED') && selected.notes && (
+              {selected.notes && (
                 <div className="flex justify-between border-b border-gray-100 pb-3">
-                  <span className="text-sm text-gray-500">Comment</span>
+                  <span className="text-sm text-gray-500">Admin / Sales Comment</span>
                   <span className="text-sm font-medium text-gray-900 text-right ml-4 whitespace-pre-wrap">{selected.notes}</span>
                 </div>
               )}
@@ -1434,9 +1504,6 @@ const CashDepositsPage: React.FC = () => {
               {/* Screenshots: original URL (sharp text), click to zoom */}
               <div>
                 <p className="text-sm text-gray-500 mb-2">Pay Slip ({selected.images.length})</p>
-                {selected.images.length === 0 && (
-                  <p className="text-sm text-orange-700 mb-2">Pay slip not attached yet. Request it from the customer and attach it here.</p>
-                )}
                 <div className="space-y-3">
                   {selected.images.map((img, index) => (
                     <div key={img.id} className="rounded-lg border border-gray-200 overflow-hidden">
@@ -1511,8 +1578,8 @@ const CashDepositsPage: React.FC = () => {
                         ))}
                       </div>
                     )}
-                    {newSlips.length === 0 ? (
-                      // Same button as before; picking only previews the slip
+                    {/* Picking only previews the slip; the Save button below uploads it */}
+                    {selected.images.length + newSlips.length < MAX_PROOF_IMAGES && !proofUploading && (
                       <label className="inline-flex items-center gap-2 regal-btn bg-regal-yellow text-regal-black cursor-pointer">
                         + Attach Pay Slip
                         <input
@@ -1523,26 +1590,49 @@ const CashDepositsPage: React.FC = () => {
                           onChange={(e) => pickSlips(selected, e)}
                         />
                       </label>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => uploadProof(selected)}
-                        disabled={proofUploading}
-                        className="inline-flex items-center gap-2 regal-btn bg-regal-yellow text-regal-black disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        {proofUploading ? (<><Spinner /> Uploading...</>) : 'Upload Pay Slip'}
-                      </button>
                     )}
                   </div>
                 )}
               </div>
 
-              {/* Reviewer comment once a pay slip is attached: saved with Approve / Reject,
-                  then read-only (Comment row above) */}
+              {/* Cashier comment: the cashier writes it (optional); it locks once the slip is attached;
+                  a reject opens it again. Others see it read-only. */}
+              {isCashier && selected.cashier_comment_editable && (
+                <div>
+                  <label className="block text-sm font-medium mb-1">
+                    Cashier Comment <span className="font-normal text-gray-400">(Optional)</span>
+                  </label>
+                  <textarea
+                    value={cashierComment}
+                    onChange={(e) => setCashierComment(e.target.value)}
+                    className="regal-input w-full"
+                    rows={2}
+                    maxLength={500}
+                    placeholder="Write your comment"
+                    disabled={proofUploading}
+                  />
+                  <p className="text-xs text-gray-500 mt-1">The comment locks once the pay slip is attached. It opens again only if the payment is rejected.</p>
+                </div>
+              )}
+
+              {/* One Save: picked pay slips + cashier comment together */}
+              {(newSlips.length > 0 || (isCashier && selected.cashier_comment_editable)) && (
+                <button
+                  type="button"
+                  onClick={() => saveProof(selected)}
+                  disabled={proofUploading || (!newSlips.length && !commentToSave(selected))}
+                  className="w-full inline-flex justify-center items-center gap-2 regal-btn bg-regal-yellow text-regal-black py-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {proofUploading ? (<><Spinner /> Saving...</>) : 'Save'}
+                </button>
+              )}
+
+              {/* Admin / Sales comment: saved with Approve / Reject (empty keeps the
+                  earlier one), then read-only (row above) */}
               {canReview && selected.status === 'PENDING' && (
                 <div>
                   <label className="block text-sm font-medium mb-1">
-                    Comment <span className="font-normal text-gray-400">(Optional)</span>
+                    Admin / Sales Comment <span className="font-normal text-gray-400">(Optional)</span>
                   </label>
                   <textarea
                     value={proofComment}
@@ -1550,7 +1640,7 @@ const CashDepositsPage: React.FC = () => {
                     className="regal-input w-full"
                     rows={2}
                     maxLength={500}
-                    placeholder="e.g. Received in Easypaisa Zohaib"
+                    placeholder="Write your comment"
                     disabled={reviewing}
                   />
                 </div>
@@ -1565,7 +1655,7 @@ const CashDepositsPage: React.FC = () => {
                     className="regal-input w-full"
                     rows={2}
                     maxLength={500}
-                    placeholder="e.g. Amount not received in Easypaisa"
+                    placeholder="Write the reason"
                     autoFocus
                   />
                 </div>

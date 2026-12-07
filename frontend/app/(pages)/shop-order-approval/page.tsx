@@ -25,7 +25,7 @@ interface ApprovalOrder {
 
 type ApprovalFilter = 'pending' | 'approved' | 'rejected' | 'all';
 
-const statusLabel = (status: string) => status.replace('_', ' ');
+const statusLabel = (status: string) => (status === 'PENDING_APPROVAL' ? 'PENDING' : status.replace('_', ' '));
 
 const statusColors: Record<string, string> = {
   PENDING_APPROVAL: 'bg-lime-200 text-lime-800',

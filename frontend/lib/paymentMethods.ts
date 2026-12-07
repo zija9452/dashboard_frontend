@@ -41,7 +41,11 @@ export interface PaymentProof {
   reviewed_by_name: string | null;
   reviewed_at: string | null;
   reject_reason: string | null;
-  notes: string | null;
+  notes: string | null; // Admin / Sales comment
+  cashier_comment: string | null;
+  cashier_comment_by_name: string | null;
+  cashier_comment_at: string | null;
+  cashier_comment_editable: boolean; // open while pay slip not attached / rejected
   images: { id: string; file_url: string }[];
 }
 
@@ -73,9 +77,25 @@ export function proofFilesError(files: File[], alreadyKept = 0): string | null {
 export const PAYMENT_PROOFS_CHANGED = 'payment-proofs-changed';
 
 /** Add screenshots to a proof (and optionally keep only some existing ones). */
-export async function uploadProofImages(proofId: string, files: File[], keepImageIds?: string[]): Promise<PaymentProof> {
+// Cashier comment alone (no new pay slip); it locks when the slip is attached
+export async function saveCashierComment(proofId: string, comment: string): Promise<PaymentProof> {
+  const response = await fetch(`/api/payment-proofs/${encodeURIComponent(proofId)}/cashier-comment`, {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ comment }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || data.detail || 'Failed to save comment');
+  return data as PaymentProof;
+}
+
+export async function uploadProofImages(
+  proofId: string, files: File[], keepImageIds?: string[], cashierComment?: string,
+): Promise<PaymentProof> {
   const form = new FormData();
   if (keepImageIds) form.append('keep_image_ids', JSON.stringify(keepImageIds));
+  if (cashierComment) form.append('cashier_comment', cashierComment); // saved with the slips
   files.forEach(f => form.append('files', f));
   const response = await fetch(`/api/payment-proofs/${encodeURIComponent(proofId)}/images`, {
     method: 'PUT',

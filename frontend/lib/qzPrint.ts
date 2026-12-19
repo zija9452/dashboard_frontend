@@ -1,4 +1,5 @@
 import Swal from 'sweetalert2';
+import { connectQZ } from './qzTray';
 
 declare const qz: any;
 
@@ -13,7 +14,7 @@ export async function printZplLabels(zplCommands: Array<string | { zpl: string }
     }
     const zplData = zplCommands.map((cmd) => typeof cmd === 'string' ? cmd : cmd.zpl);
     try {
-      if (!qz.websocket.isActive()) await qz.websocket.connect();
+      await connectQZ();
     } catch {
       const r = await Swal.fire({ title: 'QZ Tray Connection Failed', html: `<p>Cannot connect to QZ Tray application.</p>`, icon: 'error', confirmButtonText: 'Retry', showCancelButton: true, cancelButtonText: 'Close' });
       return r.isConfirmed ? printZplLabels(zplCommands) : false;
@@ -40,9 +41,8 @@ export async function printZplLabels(zplCommands: Array<string | { zpl: string }
       return false;
     }
     const config = qz.configs.create(printer, { forceRaw: true, encoding: 'UTF-8' });
-    for (const zpl of validZplData) {
-      await qz.print(config, [zpl]);
-    }
+    // One job for all labels: one signature round trip, printer gets them back to back
+    await qz.print(config, validZplData);
     return true;
   } catch (error) {
     Swal.fire({ title: 'Print Failed', html: `<p>Could not print barcodes. Error: ${(error as Error).message}</p>`, icon: 'error', confirmButtonText: 'OK' });

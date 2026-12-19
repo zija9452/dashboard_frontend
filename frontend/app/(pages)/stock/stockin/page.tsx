@@ -6,6 +6,7 @@ import Swal from 'sweetalert2';
 import { useRouter } from 'next/navigation';
 import PageHeader from '@/components/ui/PageHeader';
 import { ShopBatch, fetchShopBatches, shopBatchCall, shopVendorOf } from '@/lib/shopBatches';
+import { connectQZ } from '@/lib/qzTray';
 
 declare const qz: any;
 
@@ -224,7 +225,7 @@ const StockInPage: React.FC = () => {
       });
       try {
         await waitForQZ();
-        if (!qz.websocket.isActive()) await qz.websocket.connect();
+        await connectQZ();
         setQzStatus('connected');
       } catch {
         setQzStatus('error');
@@ -505,7 +506,7 @@ const StockInPage: React.FC = () => {
       }
       const zplData = zplCommands.map((cmd: any) => typeof cmd === 'string' ? cmd : cmd.zpl);
       try {
-        if (!qz.websocket.isActive()) await qz.websocket.connect();
+        await connectQZ();
       } catch {
         Swal.fire({ title: 'QZ Tray Connection Failed', html: `<p>Cannot connect to QZ Tray application.</p>`, icon: 'error', confirmButtonText: 'Retry', showCancelButton: true, cancelButtonText: 'Close' }).then((r) => { if (r.isConfirmed) printBarcodes(zplCommands); });
         return;
@@ -526,10 +527,8 @@ const StockInPage: React.FC = () => {
       const validZplData = zplData.filter((zpl: string) => zpl?.trim().length > 0 && zpl.includes('^XA') && zpl.includes('^XZ'));
       if (validZplData.length === 0) { Swal.fire({ title: 'No Valid Barcodes', html: `<p>All ZPL commands were empty or invalid.</p>`, icon: 'warning', confirmButtonText: 'OK' }); return; }
       const config = qz.configs.create(printer, { forceRaw: true, encoding: 'UTF-8' });
-      for (let i = 0; i < validZplData.length; i++) {
-        await qz.print(config, [validZplData[i]]);
-        await new Promise(resolve => setTimeout(resolve, 200));
-      }
+      // One job for all labels: one signature round trip, printer gets them back to back
+      await qz.print(config, validZplData);
       showToast('Barcodes printed successfully!', 'success');
     } catch (error) {
       Swal.fire({ title: 'Print Failed', html: `<p>Could not print barcodes. Error: ${(error as Error).message}</p>`, icon: 'error', confirmButtonText: 'OK' });

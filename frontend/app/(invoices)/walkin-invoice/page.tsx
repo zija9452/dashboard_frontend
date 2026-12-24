@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import { useToast } from '@/components/ui/Toast';
 import ProofImagePicker from '@/components/ProofImagePicker';
-import { isOnlineMethod, saveCashierComment, uploadProofImages } from '@/lib/paymentMethods';
+import { WALKIN_PAYMENT_METHODS, isOnlineMethod, saveCashierComment, uploadProofImages } from '@/lib/paymentMethods';
 import { PLAIN_BOX } from '@/components/CartNumberInputs';
 import Swal from 'sweetalert2';
 import { useRouter } from 'next/navigation';
@@ -1908,10 +1908,9 @@ const WalkInInvoicePage: React.FC = () => {
                   onChange={(e) => setPaymentMethod(e.target.value)}
                   className="regal-input w-full"
                 >
-                  <option value="Cash">Cash</option>
-                  <option value="Easypaisa Zohaib">Easypaisa Zohaib</option>
-                  <option value="Easypaisa Yasir">Easypaisa Yasir</option>
-                  <option value="Faysal Bank">Faysal Bank</option>
+                  {WALKIN_PAYMENT_METHODS.map(method => (
+                    <option key={method} value={method}>{method}</option>
+                  ))}
                 </select>
                 {/* Screenshot of an online payment (optional - can be added later) */}
                 {isOnlineMethod(paymentMethod) && (

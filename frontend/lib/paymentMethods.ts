@@ -10,6 +10,9 @@ export const PAYMENT_METHODS = [
   'Other',
 ];
 
+// Payment methods of the Walk-in Invoice
+export const WALKIN_PAYMENT_METHODS = ['Cash', 'Easypaisa Zohaib', 'Easypaisa Yasir', 'Faysal Bank'];
+
 // Methods that need no screenshot; every other method is an online payment.
 // Same rule as the backend (models/payment_proof.py).
 const OFFLINE_METHODS = ['', 'cash', 'credit', 'other'];

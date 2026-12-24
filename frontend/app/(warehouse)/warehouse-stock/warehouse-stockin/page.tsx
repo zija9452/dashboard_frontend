@@ -47,6 +47,9 @@ interface WarehouseVendor {
 
 type SearchMode = 'barcode' | 'name';
 
+// Name search: products per load; scrolling the dropdown to its end loads the next ones
+const SEARCH_PAGE_SIZE = 50;
+
 const vendorLabel = (v: WarehouseVendor) => `${v.name.trim()}${v.vendor_code ? ` (${v.vendor_code})` : ''}`;
 
 const WarehouseStockInPage: React.FC = () => {
@@ -62,6 +65,10 @@ const WarehouseStockInPage: React.FC = () => {
   const [searchResults, setSearchResults] = useState<Product[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [nameSearching, setNameSearching] = useState(false);
+  const [searchTotal, setSearchTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // The search the dropdown belongs to; answers of an older search are ignored
+  const searchListRef = useRef<{ query: string; page: number; hasMore: boolean; loading: boolean } | null>(null);
 
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [quantity, setQuantity] = useState('');
@@ -162,6 +169,9 @@ const WarehouseStockInPage: React.FC = () => {
   // Debounced name search — only warehouse products
   useEffect(() => {
     if (!nameSearch.trim() || nameSearch.length < 2) {
+      searchListRef.current = null;
+      setNameSearching(false);
+      setLoadingMore(false);
       setSearchResults([]);
       setShowDropdown(false);
       return;
@@ -182,27 +192,67 @@ const WarehouseStockInPage: React.FC = () => {
     }
   };
 
+  // warehouse=true: the server sends (and counts) warehouse products only
+  const fetchSearchPage = (query: string, page: number) => fetch(
+    `/api/products/viewproduct?warehouse=true&search_string=${encodeURIComponent(query)}&page=${page}&limit=${SEARCH_PAGE_SIZE}`,
+    { method: 'GET', credentials: 'include' }
+  );
+
   const performNameSearch = async (query: string) => {
+    const list = { query, page: 0, hasMore: false, loading: true };
+    searchListRef.current = list;
     setNameSearching(true);
+    setLoadingMore(false);
     try {
-      const response = await fetch(
-        `/api/products?search_string=${encodeURIComponent(query)}&page=1&limit=20`,
-        { method: 'GET', credentials: 'include' }
-      );
+      const response = await fetchSearchPage(query, 1);
       if (response.ok) {
         const data = await response.json();
-        // Only show warehouse products
-        const warehouseProducts: Product[] = (data.data || []).filter(
-          (p: Product) => p.is_warehouse_product
-        );
-        setSearchResults(warehouseProducts);
-        setShowDropdown(warehouseProducts.length > 0);
+        if (searchListRef.current !== list) return;
+        const products: Product[] = (data.data || []);
+        list.page = 1;
+        list.hasMore = Boolean(data.has_more);
+        setSearchResults(products);
+        setSearchTotal(data.total ?? products.length);
+        setShowDropdown(products.length > 0);
+        if (dropdownRef.current) dropdownRef.current.scrollTop = 0;
       }
     } catch {
-      setSearchResults([]);
+      if (searchListRef.current === list) setSearchResults([]);
     } finally {
-      setNameSearching(false);
+      list.loading = false;
+      if (searchListRef.current === list) setNameSearching(false);
     }
+  };
+
+  const loadMoreResults = async () => {
+    const list = searchListRef.current;
+    if (!list || list.loading || !list.hasMore) return;
+    list.loading = true;
+    setLoadingMore(true);
+    try {
+      const response = await fetchSearchPage(list.query, list.page + 1);
+      if (response.ok) {
+        const data = await response.json();
+        if (searchListRef.current !== list) return;
+        const products: Product[] = (data.data || []);
+        list.page += 1;
+        list.hasMore = Boolean(data.has_more);
+        setSearchResults((prev) => {
+          const shown = new Set(prev.map((p) => p.pro_id));
+          return [...prev, ...products.filter((p) => !shown.has(p.pro_id))];
+        });
+      }
+    } catch {
+      // Scrolling again retries
+    } finally {
+      list.loading = false;
+      if (searchListRef.current === list) setLoadingMore(false);
+    }
+  };
+
+  const handleDropdownScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 200) loadMoreResults();
   };
 
   // The product's last batch + vendor become the defaults - only while no vendor is chosen:
@@ -647,6 +697,7 @@ const WarehouseStockInPage: React.FC = () => {
               {showDropdown && (
                 <div
                   ref={dropdownRef}
+                  onScroll={handleDropdownScroll}
                   className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-xl z-50 max-h-72 overflow-y-auto"
                 >
                   {searchResults.length === 0 ? (
@@ -655,7 +706,9 @@ const WarehouseStockInPage: React.FC = () => {
                     <>
                       <div className="px-3 py-2 bg-gray-50 border-b border-gray-100">
                         <span className="text-xs font-medium text-gray-500 uppercase tracking-wider">
-                          {searchResults.length} warehouse product{searchResults.length !== 1 ? 's' : ''} found
+                          {searchTotal > searchResults.length
+                            ? `Showing ${searchResults.length} of ${searchTotal} warehouse products`
+                            : `${searchResults.length} warehouse product${searchResults.length !== 1 ? 's' : ''} found`}
                         </span>
                       </div>
                       {searchResults.map((product) => (
@@ -696,6 +749,9 @@ const WarehouseStockInPage: React.FC = () => {
                           </div>
                         </button>
                       ))}
+                      {loadingMore && (
+                        <div className="px-4 py-3 text-center text-gray-500 text-sm">Loading...</div>
+                      )}
                     </>
                   )}
                 </div>

@@ -11,6 +11,7 @@ import {
 } from '@/lib/paymentMethods';
 import { ArrowDownTrayIcon, MagnifyingGlassPlusIcon, ShareIcon } from '@heroicons/react/24/outline';
 import { useBranch } from '@/lib/branch';
+import ChangePaymentMethodModal from '@/components/ChangePaymentMethod';
 import { flushSync } from 'react-dom';
 
 type DepositStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -274,6 +275,8 @@ const CashDepositsPage: React.FC = () => {
   // New / Edit form
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Deposit | null>(null);
+  // Admin / Sales popup: {} = find a bill by number, with a payment = that payment
+  const [methodModal, setMethodModal] = useState<{ invoiceNo?: string; paymentId?: string } | null>(null);
   const [cashFrom, setCashFrom] = useState(today());
   const [cashTo, setCashTo] = useState(today());
   const [depositDate, setDepositDate] = useState(today());
@@ -846,7 +849,7 @@ const CashDepositsPage: React.FC = () => {
       </div>
 
       {/* Line 1: New Deposit + Search button (opens search + dropdowns, like View Customer Orders) */}
-      <div className="flex gap-2 mb-4">
+      <div className="flex flex-wrap gap-2 mb-4">
         <button
           onClick={() => (showForm ? closeForm() : openNewForm())}
           className="regal-btn bg-regal-yellow text-regal-black whitespace-nowrap"
@@ -862,6 +865,14 @@ const CashDepositsPage: React.FC = () => {
           </svg>
           Search
         </button>
+        {canReview && (
+          <button
+            onClick={() => setMethodModal({})}
+            className="regal-btn bg-regal-yellow text-regal-black whitespace-nowrap"
+          >
+            Change Payment Method
+          </button>
+        )}
       </div>
 
       {/* Line 2: filters, shown on Search click; apply at once - no Fetch button */}
@@ -1627,6 +1638,18 @@ const CashDepositsPage: React.FC = () => {
                 </button>
               )}
 
+              {/* Wrong method picked at billing: changeable until the payment is approved */}
+              {canReview && selected.status !== 'APPROVED' && (
+                <button
+                  type="button"
+                  onClick={() => setMethodModal({ invoiceNo: selected.invoice_no, paymentId: selected.payment_id })}
+                  disabled={reviewing || proofUploading}
+                  className="regal-btn bg-regal-yellow text-regal-black w-full py-2 disabled:opacity-50"
+                >
+                  Change Payment Method
+                </button>
+              )}
+
               {/* Admin / Sales comment: saved with Approve / Reject (empty keeps the
                   earlier one), then read-only (row above) */}
               {canReview && selected.status === 'PENDING' && (
@@ -1705,6 +1728,21 @@ const CashDepositsPage: React.FC = () => {
             )}
           </div>
         </div>
+      )}
+
+      {methodModal && (
+        <ChangePaymentMethodModal
+          invoiceNo={methodModal.invoiceNo}
+          paymentId={methodModal.paymentId}
+          onClose={() => setMethodModal(null)}
+          onChanged={(proof) => {
+            if (methodModal.paymentId) {
+              if (proof) setSelected(proof);
+              else closePanel(); // cash now: no longer in this list
+            }
+            fetchProofList();
+          }}
+        />
       )}
 
       {zoomSrc && <ImageZoomViewer src={zoomSrc} alt="Pay slip" onClose={() => setZoomSrc(null)} />}
